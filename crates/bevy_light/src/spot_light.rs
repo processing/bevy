@@ -47,6 +47,13 @@ pub struct SpotLight {
     /// Consequently, you should set this value to be only the size that you need.
     pub range: f32,
 
+    /// Exponent of the distance falloff: brightness is proportional to `1 / distance^falloff_exponent`.
+    ///
+    /// The default of `2.0` is the physically correct inverse-square law. `0.0` disables distance
+    /// falloff, leaving only the smooth cut-off at `range`. With any value other than `2.0`,
+    /// `intensity` is no longer a photometric quantity: it is the brightness at a distance of one unit.
+    pub falloff_exponent: f32,
+
     /// Simulates a light source coming from a spherical volume with the given
     /// radius.
     ///
@@ -155,6 +162,7 @@ impl Default for SpotLight {
             intensity: 1_000_000.0,
             range: 20.0,
             radius: 0.0,
+            falloff_exponent: 2.0,
             shadow_maps_enabled: false,
             contact_shadows_enabled: false,
             affects_lightmapped_mesh_diffuse: true,

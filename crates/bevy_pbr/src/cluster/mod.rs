@@ -114,6 +114,7 @@ pub struct GpuClusteredLight {
     // For spot lights: 2 components of the direction (x,z), spot_scale and spot_offset
     // For rect lights: rotation quaternion.
     pub(crate) light_custom_data: Vec4,
+    // For point and spot lights: the falloff exponent in color_inverse_square_range.w.
     // For rect lights: pack height in color_inverse_square_range.w.
     pub(crate) color_inverse_square_range: Vec4,
     // For rect lights: pack width in position_radius.w.

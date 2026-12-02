@@ -2,6 +2,7 @@ struct ClusteredLight {
     /// For point lights: the lower-right 2x2 values of the projection matrix [2][2] [2][3] [3][2] [3][3]
     /// For spot lights: the direction (x,z), spot_scale and spot_offset
     light_custom_data: vec4<f32>,
+    /// For point and spot lights, `w` is the falloff exponent; for rect lights, the height.
     color_inverse_square_range: vec4<f32>,
     position_radius: vec4<f32>,
     /// 'flags' is a bit field indicating various options. u32 is 32 bits so we have up to 32 options.

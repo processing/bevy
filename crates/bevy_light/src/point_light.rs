@@ -58,6 +58,13 @@ pub struct PointLight {
     /// lighting cut-offs.
     pub range: f32,
 
+    /// Exponent of the distance falloff: brightness is proportional to `1 / distance^falloff_exponent`.
+    ///
+    /// The default of `2.0` is the physically correct inverse-square law. `0.0` disables distance
+    /// falloff, leaving only the smooth cut-off at `range`. With any value other than `2.0`,
+    /// `intensity` is no longer a photometric quantity: it is the brightness at a distance of one unit.
+    pub falloff_exponent: f32,
+
     /// Simulates a light source coming from a spherical volume with the given
     /// radius.
     ///
@@ -133,6 +140,7 @@ impl Default for PointLight {
             intensity: light_consts::lumens::VERY_LARGE_CINEMA_LIGHT,
             range: 20.0,
             radius: 0.0,
+            falloff_exponent: 2.0,
             shadow_maps_enabled: false,
             contact_shadows_enabled: false,
             affects_lightmapped_mesh_diffuse: true,

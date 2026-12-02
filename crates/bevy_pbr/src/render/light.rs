@@ -84,6 +84,7 @@ pub struct ExtractedPointLight {
     pub intensity: f32,
     pub range: f32,
     pub radius: f32,
+    pub falloff_exponent: f32,
     pub transform: GlobalTransform,
     pub shadow_maps_enabled: bool,
     pub contact_shadows_enabled: bool,
@@ -561,6 +562,7 @@ pub fn extract_lights(
             intensity: point_light.intensity / (4.0 * core::f32::consts::PI),
             range: point_light.range,
             radius: point_light.radius,
+            falloff_exponent: point_light.falloff_exponent,
             transform: *transform,
             shadow_maps_enabled: point_light.shadow_maps_enabled,
             contact_shadows_enabled: point_light.contact_shadows_enabled,
@@ -700,6 +702,7 @@ pub fn extract_lights(
             intensity: spot_light.intensity / (4.0 * core::f32::consts::PI),
             range: spot_light.range,
             radius: spot_light.radius,
+            falloff_exponent: spot_light.falloff_exponent,
             transform: *transform,
             shadow_maps_enabled: spot_light.shadow_maps_enabled,
             contact_shadows_enabled: spot_light.contact_shadows_enabled,
@@ -1364,7 +1367,7 @@ pub fn prepare_lights(
                 // we don't use the alpha at all, so no reason to multiply only [0..3]
                 color_inverse_square_range: (light.color.to_vec4() * light.intensity)
                     .xyz()
-                    .extend(1.0 / (light.range * light.range)),
+                    .extend(light.falloff_exponent),
                 position_radius: light.transform.translation().extend(light.radius),
                 flags: flags.bits(),
                 shadow_depth_bias: light.shadow_depth_bias,

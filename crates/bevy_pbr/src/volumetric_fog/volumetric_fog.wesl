@@ -375,7 +375,12 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
             let V = Rd_world;
             let L = normalize(light_to_frag);
             let distance_square = dot(light_to_frag, light_to_frag);
-            let distance_atten = getDistanceAttenuation(distance_square, (*light).color_inverse_square_range.w);
+            let inverse_range_squared = 1.0 / max((*light).range * (*light).range, 0.0001);
+            let distance_atten = getDistanceAttenuation(
+                distance_square,
+                inverse_range_squared,
+                (*light).color_inverse_square_range.w,
+            );
             var local_light_attenuation = distance_atten;
             if (i < clusterable_object_index_ranges.first_spot_light_index_offset) {
                 var shadow: f32 = 1.0;

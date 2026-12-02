@@ -119,13 +119,16 @@ struct DerivedLightingInput {
     LdotH: f32,
 }
 
-/// distanceAttenuation is simply the square falloff of light intensity
+/// distanceAttenuation is the falloff of light intensity with distance
 /// combined with a smooth attenuation at the edge of the light radius
+///
+/// falloffExponent is 2.0 for the physically correct inverse-square falloff
 ///
 /// light radius is a non-physical construct for efficiency purposes,
 /// because otherwise every light affects every fragment in the scene
-fn getDistanceAttenuation(distanceSquare: f32, inverseRangeSquared: f32) -> f32 {
-    return getRangeFalloff(distanceSquare, inverseRangeSquared) * 1.0 / max(distanceSquare, 0.0001);
+fn getDistanceAttenuation(distanceSquare: f32, inverseRangeSquared: f32, falloffExponent: f32) -> f32 {
+    let falloff = pow(max(distanceSquare, 0.0001), -0.5 * falloffExponent);
+    return getRangeFalloff(distanceSquare, inverseRangeSquared) * falloff;
 }
 
 // Falloff without the distance attenuation, for lights that have it baked-in (eg LTC lights)
@@ -646,7 +649,12 @@ fn point_light(
     let L = normalize(light_to_frag);
     let distance_square = dot(light_to_frag, light_to_frag);
     let distance = sqrt(distance_square);
-    let rangeAttenuation = getDistanceAttenuation(distance_square, (*light).color_inverse_square_range.w);
+    let inverse_range_squared = 1.0 / max((*light).range * (*light).range, 0.0001);
+    let rangeAttenuation = getDistanceAttenuation(
+        distance_square,
+        inverse_range_squared,
+        (*light).color_inverse_square_range.w,
+    );
 
     // Base layer
 
