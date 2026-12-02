@@ -98,26 +98,26 @@ fn visibility_range_dither(frag_coord: vec4<f32>, dither: i32) {
 fn alpha_discard(material_flags: u32, alpha_cutoff: f32, output_color: vec4<f32>) -> vec4<f32> {
     var color = output_color;
     let alpha_mode = material_flags & pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
+    let is_alpha_to_coverage = alpha_mode == pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ALPHA_TO_COVERAGE;
+
+    // NOTE: `MAY_DISCARD` is defined when the material has an alpha cutoff, and in
+    // the alpha to coverage case if MSAA was off. That special situation causes
+    // alpha to coverage to fall back to a cutoff.
+    @if(MAY_DISCARD)
+    if (material_flags & pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_CUTOFF_BIT) != 0u || is_alpha_to_coverage {
+        // NOTE: output_color.a < in.material.alpha_cutoff should not be rendered
+        if color.a < alpha_cutoff {
+            discard;
+        }
+        if is_alpha_to_coverage {
+            // NOTE: What passes the fallback cutoff renders as fully opaque
+            color.a = 1.0;
+        }
+    }
+
     if alpha_mode == pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE {
         // NOTE: If rendering as opaque, alpha should be ignored so set to 1.0
         color.a = 1.0;
-    }
-
-    else {
-        // NOTE: `MAY_DISCARD` is only defined in the alpha to coverage case if MSAA
-        // was off. This special situation causes alpha to coverage to fall back to
-        // alpha mask.
-        @if(MAY_DISCARD)
-        if alpha_mode == pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK ||
-                alpha_mode == pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ALPHA_TO_COVERAGE {
-            if color.a >= alpha_cutoff {
-                // NOTE: If rendering as masked alpha and >= the cutoff, render as fully opaque
-                color.a = 1.0;
-            } else {
-                // NOTE: output_color.a < in.material.alpha_cutoff should not be rendered
-                discard;
-            }
-        }
     }
 
     return color;

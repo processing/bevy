@@ -247,8 +247,9 @@ fn setup(
             let alpha_mode = match args.alpha_mode {
                 AlphaMode::Opaque => AlphaMode2d::Opaque,
                 AlphaMode::Blend => AlphaMode2d::Blend,
-                AlphaMode::AlphaMask => AlphaMode2d::Mask(0.5),
+                AlphaMode::AlphaMask => AlphaMode2d::Opaque,
             };
+            let alpha_cutoff = matches!(args.alpha_mode, AlphaMode::AlphaMask).then_some(0.5);
             materials_2d = init_materials(
                 args,
                 &textures,
@@ -257,6 +258,7 @@ fn setup(
                     color,
                     texture,
                     alpha_mode,
+                    alpha_cutoff,
                     ..default()
                 },
             );
@@ -265,8 +267,9 @@ fn setup(
             let alpha_mode = match args.alpha_mode {
                 AlphaMode::Opaque => AlphaMode3d::Opaque,
                 AlphaMode::Blend => AlphaMode3d::Blend,
-                AlphaMode::AlphaMask => AlphaMode3d::Mask(0.5),
+                AlphaMode::AlphaMask => AlphaMode3d::Opaque,
             };
+            let alpha_cutoff = matches!(args.alpha_mode, AlphaMode::AlphaMask).then_some(0.5);
             // Unlit, so that the shading work stays close to `ColorMaterial`.
             materials_3d = init_materials(
                 args,
@@ -276,6 +279,7 @@ fn setup(
                     base_color,
                     base_color_texture,
                     alpha_mode,
+                    alpha_cutoff,
                     unlit: true,
                     ..default()
                 },
@@ -477,8 +481,9 @@ fn spawn_birds(
             let alpha_mode = match args.alpha_mode {
                 AlphaMode::Opaque => SpriteAlphaMode::Opaque,
                 AlphaMode::Blend => SpriteAlphaMode::Blend,
-                AlphaMode::AlphaMask => SpriteAlphaMode::Mask(0.5),
+                AlphaMode::AlphaMask => SpriteAlphaMode::Opaque,
             };
+            let alpha_cutoff = matches!(args.alpha_mode, AlphaMode::AlphaMask).then_some(0.5);
 
             let batch = (0..spawn_count)
                 .map(|count| {
@@ -507,6 +512,7 @@ fn spawn_birds(
                                 .clone(),
                             color,
                             alpha_mode,
+                            alpha_cutoff,
                             ..default()
                         },
                         transform,

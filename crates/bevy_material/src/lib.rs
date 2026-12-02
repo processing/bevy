@@ -52,10 +52,12 @@ pub mod prelude {
 #[derive(Default)]
 pub struct MaterialProperties {
     /// Is this material should be rendered by the deferred renderer when.
-    /// [`AlphaMode::Opaque`] or [`AlphaMode::Mask`]
+    /// [`AlphaMode::Opaque`]
     pub render_method: OpaqueRendererMethod,
     /// The [`AlphaMode`] of this material.
     pub alpha_mode: AlphaMode,
+    /// The alpha value below which fragments of this material are discarded, if any.
+    pub alpha_cutoff: Option<f32>,
     /// The bits in the [`ErasedMeshPipelineKey`] for this material.
     ///
     /// These are precalculated so that we can just "or" them together in

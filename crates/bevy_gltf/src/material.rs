@@ -188,6 +188,9 @@ pub struct GltfMaterial {
     /// How to apply the alpha channel of the `base_color_texture`.
     pub alpha_mode: AlphaMode,
 
+    /// The alpha value below which fragments are discarded, if any.
+    pub alpha_cutoff: Option<f32>,
+
     /// The transform applied to the UVs corresponding to `ATTRIBUTE_UV_0` on the mesh before sampling. Default is identity.
     pub uv_transform: Affine2,
 }
@@ -264,6 +267,7 @@ impl Default for GltfMaterial {
             cull_mode: Some(Face::Back),
             unlit: false,
             alpha_mode: AlphaMode::Opaque,
+            alpha_cutoff: None,
             uv_transform: Affine2::IDENTITY,
         }
     }

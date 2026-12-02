@@ -39,6 +39,11 @@ pub struct Sprite {
     pub image_mode: SpriteImageMode,
     /// The sprite's alpha mode, defaulting to `Blend`.
     pub alpha_mode: SpriteAlphaMode,
+    /// Discards fragments whose alpha is below this value; the rest are drawn
+    /// as [`Sprite::alpha_mode`] says. Defaults to `None`.
+    ///
+    /// Like [`Sprite::alpha_mode`], this only applies to sprites rendered as meshes.
+    pub alpha_cutoff: Option<f32>,
 }
 
 // NOTE: The SpriteImageMode, SpriteScalingMode and Anchor are imported from the sprite module.
@@ -170,25 +175,19 @@ impl AsAssetId for Sprite {
 // dependency to this crate.
 
 // NOTE: If this is ever replaced by AlphaMode2d, make a custom Default impl for Sprite,
-// because AlphaMode2d defaults to Opaque, but the sprite's alpha mode is most commonly Mask(0.5)
+// because AlphaMode2d defaults to Opaque, but the sprite's alpha mode defaults to Blend
 
 /// An enum describing how a sprite's alpha channel will be handled.
 /// The base color being modified is that of the texture after tinting.
 /// The default is `Blend`.
-#[derive(Debug, Reflect, Copy, Clone, PartialEq, Default)]
+///
+/// Discarding fragments below an alpha threshold is a separate setting,
+/// [`Sprite::alpha_cutoff`], and combines with either mode.
+#[derive(Debug, Reflect, Copy, Clone, PartialEq, Eq, Hash, Default)]
 #[reflect(Default, Debug, Clone)]
 pub enum SpriteAlphaMode {
     /// Base color alpha values are overridden to be fully opaque (1.0).
     Opaque,
-    /// Reduce transparency to fully opaque or fully transparent
-    /// based on a threshold.
-    ///
-    /// Compares the base color alpha value to the specified threshold.
-    /// If the value is below the threshold,
-    /// considers the color to be fully transparent (alpha is set to 0.0).
-    /// If it is equal to or above the threshold,
-    /// considers the color to be fully opaque (alpha is set to 1.0).
-    Mask(f32),
     /// The base color alpha value defines the opacity of the color.
     /// Standard alpha-blending is used to blend the fragment's color
     /// with the color behind it.

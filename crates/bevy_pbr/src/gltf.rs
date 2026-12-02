@@ -94,6 +94,7 @@ pub fn standard_material_from_gltf_material(material: &GltfMaterial) -> Standard
         cull_mode: material.cull_mode,
         unlit: material.unlit,
         alpha_mode: material.alpha_mode,
+        alpha_cutoff: material.alpha_cutoff,
         uv_transform: material.uv_transform,
         ..Default::default()
     }

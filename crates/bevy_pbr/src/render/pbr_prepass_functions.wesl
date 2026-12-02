@@ -21,7 +21,7 @@ const PREMULTIPLIED_ALPHA_CUTOFF = 0.05;
 /// We can use a simplified version of alpha_discard() here since we only need to handle the alpha_cutoff
 fn prepass_alpha_discard(material_flags: u32, alpha_cutoff: f32, output_color: vec4<f32>) {
     let alpha_mode = material_flags & pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
-    if alpha_mode == pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK {
+    if (material_flags & pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_CUTOFF_BIT) != 0u {
         if output_color.a < alpha_cutoff {
             discard;
         }

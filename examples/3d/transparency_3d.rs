@@ -23,7 +23,7 @@ fn setup(
         MeshMaterial3d(materials.add(Color::srgb(0.3, 0.5, 0.3))),
     ));
 
-    // Transparent sphere, uses `alpha_mode: Mask(f32)`
+    // Transparent sphere, uses `alpha_cutoff`
     commands.spawn((
         Mesh3d(meshes.add(Sphere::new(0.5).mesh().ico(3).unwrap())),
         MeshMaterial3d(materials.add(StandardMaterial {
@@ -32,20 +32,20 @@ fn setup(
             // `fade_transparency` function.
             // Note that the transparency has no effect on the objects shadow.
             base_color: Color::srgba(0.2, 0.7, 0.1, 0.0),
-            // Mask sets a cutoff for transparency. Alpha values below are fully transparent,
+            // A cutoff discards alpha values below it. With the default opaque alpha mode,
             // alpha values above are fully opaque.
-            alpha_mode: AlphaMode::Mask(0.5),
+            alpha_cutoff: Some(0.5),
             ..default()
         })),
         Transform::from_xyz(1.0, 0.5, -1.5),
     ));
 
-    // Transparent unlit sphere, uses `alpha_mode: Mask(f32)`
+    // Transparent unlit sphere, uses `alpha_cutoff`
     commands.spawn((
         Mesh3d(meshes.add(Sphere::new(0.5).mesh().ico(3).unwrap())),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::srgba(0.2, 0.7, 0.1, 0.0),
-            alpha_mode: AlphaMode::Mask(0.1),
+            alpha_cutoff: Some(0.1),
             unlit: true,
             ..default()
         })),
@@ -71,6 +71,19 @@ fn setup(
             ..default()
         })),
         Transform::from_xyz(-1.5, 0.5, 0.0),
+    ));
+
+    // Transparent cube, uses `alpha_mode: Blend` together with `alpha_cutoff`
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::default())),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgba(1.0, 0.8, 0.3, 0.0),
+            alpha_mode: AlphaMode::Blend,
+            // Alpha values below the cutoff are discarded, alpha values above are blended.
+            alpha_cutoff: Some(0.5),
+            ..default()
+        })),
+        Transform::from_xyz(1.5, 0.5, 0.0),
     ));
 
     // Opaque sphere
@@ -99,9 +112,11 @@ fn setup(
 /// Fades the alpha channel of all materials between 0 and 1 over time.
 /// Each blend mode responds differently to this:
 /// - [`Opaque`](AlphaMode::Opaque): Ignores alpha channel altogether, these materials stay completely opaque.
-/// - [`Mask(f32)`](AlphaMode::Mask): Object appears when the alpha value goes above the mask's threshold, disappears
-///   when the alpha value goes back below the threshold.
+/// - [`Opaque`](AlphaMode::Opaque) with an `alpha_cutoff`: Object appears when the alpha value goes above the
+///   cutoff, disappears when the alpha value goes back below it.
 /// - [`Blend`](AlphaMode::Blend): Object fades in and out smoothly.
+/// - [`Blend`](AlphaMode::Blend) with an `alpha_cutoff`: Object fades in and out smoothly above the cutoff,
+///   and is not drawn below it.
 /// - [`AlphaToCoverage`](AlphaMode::AlphaToCoverage): Object fades in and out
 ///   in steps corresponding to the number of multisample antialiasing (MSAA)
 ///   samples in use. For example, assuming 8xMSAA, the object will be

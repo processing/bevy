@@ -39,9 +39,9 @@ struct ColorMaterialBindings {
 }
 
 const COLOR_MATERIAL_FLAGS_TEXTURE_BIT: u32              = 1u;
+const COLOR_MATERIAL_FLAGS_ALPHA_CUTOFF_BIT: u32         = 2u;
 const COLOR_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS: u32 = 3221225472u; // (0b11u32 << 30)
 const COLOR_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE: u32        = 0u;          // (0u32 << 30)
-const COLOR_MATERIAL_FLAGS_ALPHA_MODE_MASK: u32          = 1073741824u; // (1u32 << 30)
 const COLOR_MATERIAL_FLAGS_ALPHA_MODE_BLEND: u32         = 2147483648u; // (2u32 << 30)
 
 @fragment
@@ -98,21 +98,18 @@ fn fragment(
 fn alpha_discard(flags: u32, alpha_cutoff: f32, output_color: vec4<f32>) -> vec4<f32> {
     var color = output_color;
     let alpha_mode = flags & COLOR_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
+
+    @if(MAY_DISCARD)
+    if (flags & COLOR_MATERIAL_FLAGS_ALPHA_CUTOFF_BIT) != 0u {
+        // NOTE: output_color.a < in.material.alpha_cutoff should not be rendered
+        if color.a < alpha_cutoff {
+            discard;
+        }
+    }
+
     if alpha_mode == COLOR_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE {
         // NOTE: If rendering as opaque, alpha should be ignored so set to 1.0
         color.a = 1.0;
-    }
-    else {
-        @if(MAY_DISCARD)
-        if alpha_mode == COLOR_MATERIAL_FLAGS_ALPHA_MODE_MASK {
-           if color.a >= alpha_cutoff {
-                // NOTE: If rendering as masked alpha and >= the cutoff, render as fully opaque
-                color.a = 1.0;
-            } else {
-                // NOTE: output_color.a < in.material.alpha_cutoff should not be rendered
-                discard;
-            }
-        }
     }
 
     return color;

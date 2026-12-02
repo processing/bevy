@@ -300,6 +300,7 @@ struct SpriteMaterialExtension<M: Asset + AsBindGroup> {
     data: M::Data,
     depth_bias: Option<f32>,
     alpha_mode: Option<AlphaMode2d>,
+    alpha_cutoff: Option<f32>,
 }
 
 impl<M: Asset + MaterialExtension2d> SpriteMaterialExtension<M> {
@@ -309,6 +310,7 @@ impl<M: Asset + MaterialExtension2d> SpriteMaterialExtension<M> {
             data: instance.bind_group_data(),
             depth_bias: instance.depth_bias(),
             alpha_mode: instance.alpha_mode(),
+            alpha_cutoff: instance.alpha_cutoff(),
         }
     }
 
@@ -316,6 +318,7 @@ impl<M: Asset + MaterialExtension2d> SpriteMaterialExtension<M> {
         self.data = instance.bind_group_data();
         self.depth_bias = instance.depth_bias();
         self.alpha_mode = instance.alpha_mode();
+        self.alpha_cutoff = instance.alpha_cutoff();
     }
 }
 
@@ -338,6 +341,10 @@ where
 
     fn alpha_mode(&self) -> Option<AlphaMode2d> {
         self.alpha_mode
+    }
+
+    fn alpha_cutoff(&self) -> Option<f32> {
+        self.alpha_cutoff
     }
 
     fn specialize(

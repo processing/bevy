@@ -47,6 +47,13 @@ pub trait MaterialExtension2d: Sized + AsBindGroup + TypePath + Clone + Send + S
         None
     }
 
+    /// The alpha cutoff to override the base material's alpha cutoff with, if any
+    ///
+    /// See [`Material2d::alpha_cutoff`] for more info
+    fn alpha_cutoff(&self) -> Option<f32> {
+        None
+    }
+
     /// Apply specialization to the render pipeline after the base material's [`specialize`](Material2d::specialize) method was ran
     ///
     /// See [`Material2d::specialize`] for more info
@@ -102,6 +109,12 @@ where
         self.extension
             .alpha_mode()
             .unwrap_or_else(|| self.base.alpha_mode())
+    }
+
+    fn alpha_cutoff(&self) -> Option<f32> {
+        self.extension
+            .alpha_cutoff()
+            .or_else(|| self.base.alpha_cutoff())
     }
 
     fn specialize(

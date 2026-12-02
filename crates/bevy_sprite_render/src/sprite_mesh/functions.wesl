@@ -2,7 +2,7 @@ import package::sprite_mesh::{
     types::{
         SPRITE_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS,
         SPRITE_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE,
-        SPRITE_MATERIAL_FLAGS_ALPHA_MODE_MASK,
+        SPRITE_MATERIAL_FLAGS_ALPHA_CUTOFF,
         SPRITE_MATERIAL_FLAGS_FLIP_X,
         SPRITE_MATERIAL_FLAGS_FLIP_Y,
         SPRITE_MATERIAL_FLAGS_TILE_X,
@@ -244,22 +244,17 @@ fn alpha_discard(output_color: vec4<f32>, instance_index: u32) -> vec4<f32> {
     var color = output_color;
     let alpha_mode = flags & SPRITE_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
 
+    @if(MAY_DISCARD)
+    if (flags & SPRITE_MATERIAL_FLAGS_ALPHA_CUTOFF) != 0u {
+        // NOTE: output_color.a < alpha_cutoff should not be rendered
+        if color.a < alpha_cutoff {
+            discard;
+        }
+    }
+
     if alpha_mode == SPRITE_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE {
         // NOTE: If rendering as opaque, alpha should be ignored so set to 1.0
         color.a = 1.0;
-    }
-
-    else {
-        @if(MAY_DISCARD)
-        if alpha_mode == SPRITE_MATERIAL_FLAGS_ALPHA_MODE_MASK {
-            if color.a >= alpha_cutoff {
-                // NOTE: If rendering as masked alpha and >= the cutoff, render as fully opaque
-                color.a = 1.0;
-            } else {
-                // NOTE: output_color.a < alpha_cutoff should not be rendered
-                discard;
-            }
-        }
     }
 
     return color;

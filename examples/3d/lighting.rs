@@ -89,7 +89,7 @@ fn setup(
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color_texture: Some(asset_server.load("branding/bevy_logo_light.png")),
             perceptual_roughness: 1.0,
-            alpha_mode: AlphaMode::Mask(0.5),
+            alpha_cutoff: Some(0.5),
             cull_mode: None,
             ..default()
         })),

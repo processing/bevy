@@ -4,21 +4,15 @@ use bevy_reflect::{std_traits::ReflectDefault, Reflect};
 
 // TODO: add discussion about performance.
 /// Sets how a material's base color alpha channel is used for transparency.
-#[derive(Debug, Default, Reflect, Copy, Clone, PartialEq)]
+///
+/// Discarding fragments below an alpha threshold is a separate setting, the
+/// material's alpha cutoff, and combines with any of these modes.
+#[derive(Debug, Default, Reflect, Copy, Clone, PartialEq, Eq, Hash)]
 #[reflect(Default, Debug, Clone)]
 pub enum AlphaMode {
     /// Base color alpha values are overridden to be fully opaque (1.0).
     #[default]
     Opaque,
-    /// Reduce transparency to fully opaque or fully transparent
-    /// based on a threshold.
-    ///
-    /// Compares the base color alpha value to the specified threshold.
-    /// If the value is below the threshold,
-    /// considers the color to be fully transparent (alpha is set to 0.0).
-    /// If it is equal to or above the threshold,
-    /// considers the color to be fully opaque (alpha is set to 1.0).
-    Mask(f32),
     /// The base color alpha value defines the opacity of the color.
     /// Standard alpha-blending is used to blend the fragment's color
     /// with the color behind it.
@@ -36,7 +30,7 @@ pub enum AlphaMode {
     /// Spreads the fragment out over a hardware-dependent number of sample
     /// locations proportional to the alpha value. This requires multisample
     /// antialiasing; if MSAA isn't on, this is identical to
-    /// [`AlphaMode::Mask`] with a value of 0.5.
+    /// [`AlphaMode::Opaque`] with an alpha cutoff, which defaults to 0.5.
     ///
     /// Alpha to coverage provides improved performance and better visual
     /// fidelity over [`AlphaMode::Blend`], as Bevy doesn't have to sort objects
@@ -60,5 +54,3 @@ pub enum AlphaMode {
     /// Useful for effects like stained glass, window tint film and some colored liquids.
     Multiply,
 }
-
-impl Eq for AlphaMode {}

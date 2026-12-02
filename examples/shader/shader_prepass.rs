@@ -92,7 +92,7 @@ fn setup(
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::default())),
         MeshMaterial3d(std_materials.add(StandardMaterial {
-            alpha_mode: AlphaMode::Mask(1.0),
+            alpha_cutoff: Some(1.0),
             base_color_texture: Some(asset_server.load("branding/icon.png")),
             ..default()
         })),

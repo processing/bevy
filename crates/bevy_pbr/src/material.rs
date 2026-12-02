@@ -166,8 +166,19 @@ pub trait Material: Asset + AsBindGroup + Clone + Sized {
         AlphaMode::Opaque
     }
 
+    /// Returns the alpha value below which this material's fragments are discarded.
+    /// Defaults to `None`, which discards nothing.
+    ///
+    /// This is independent of [`Material::alpha_mode`]: fragments that pass are
+    /// drawn as that mode says. The exception is [`AlphaMode::AlphaToCoverage`],
+    /// which uses the cutoff as the alpha at which coverage is one half.
+    #[inline]
+    fn alpha_cutoff(&self) -> Option<f32> {
+        None
+    }
+
     /// Returns if this material should be rendered by the deferred or forward renderer.
-    /// for `AlphaMode::Opaque` or `AlphaMode::Mask` materials.
+    /// for `AlphaMode::Opaque` materials.
     /// If `OpaqueRendererMethod::Auto`, it will default to what is selected in the `DefaultOpaqueRendererMethod` resource.
     #[inline]
     fn opaque_render_method(&self) -> OpaqueRendererMethod {
@@ -694,19 +705,44 @@ pub struct RenderMaterialInstance {
 #[derive(SystemSet, Clone, PartialEq, Eq, Debug, Hash)]
 pub struct MaterialExtractionSystems;
 
-pub const fn alpha_mode_pipeline_key(alpha_mode: AlphaMode, msaa: &Msaa) -> MeshPipelineKey {
-    match alpha_mode {
+pub const fn alpha_mode_pipeline_key(
+    alpha_mode: AlphaMode,
+    alpha_cutoff: Option<f32>,
+    msaa: &Msaa,
+) -> MeshPipelineKey {
+    let blend = match alpha_mode {
         // Premultiplied and Add share the same pipeline key
         // They're made distinct in the PBR shader, via `premultiply_alpha()`
         AlphaMode::Premultiplied | AlphaMode::Add => MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA,
         AlphaMode::Blend => MeshPipelineKey::BLEND_ALPHA,
         AlphaMode::Multiply => MeshPipelineKey::BLEND_MULTIPLY,
-        AlphaMode::Mask(_) => MeshPipelineKey::MAY_DISCARD,
         AlphaMode::AlphaToCoverage => match *msaa {
             Msaa::Off => MeshPipelineKey::MAY_DISCARD,
             _ => MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE,
         },
-        _ => MeshPipelineKey::NONE,
+        AlphaMode::Opaque => MeshPipelineKey::NONE,
+    };
+    // A cutoff discards under any alpha mode, except alpha to coverage, which
+    // turns it into coverage and only discards as its fallback without MSAA.
+    if alpha_cutoff.is_some() && !matches!(alpha_mode, AlphaMode::AlphaToCoverage) {
+        blend.union(MeshPipelineKey::MAY_DISCARD)
+    } else {
+        blend
+    }
+}
+
+/// Returns the phase a material with the given alpha settings is drawn in.
+pub const fn alpha_mode_render_phase_type(
+    alpha_mode: AlphaMode,
+    alpha_cutoff: Option<f32>,
+) -> RenderPhaseType {
+    match (alpha_mode, alpha_cutoff) {
+        (AlphaMode::Blend | AlphaMode::Premultiplied | AlphaMode::Add | AlphaMode::Multiply, _) => {
+            RenderPhaseType::Transparent
+        }
+        // Alpha to coverage resolves its own cutoff.
+        (AlphaMode::AlphaToCoverage, _) | (AlphaMode::Opaque, None) => RenderPhaseType::Opaque,
+        (AlphaMode::Opaque, Some(_)) => RenderPhaseType::AlphaMask,
     }
 }
 
@@ -1135,6 +1171,7 @@ pub(crate) fn specialize_material_meshes(
                     material.properties.mesh_pipeline_key_bits.downcast();
                 mesh_pipeline_key_bits.insert(alpha_mode_pipeline_key(
                     material.properties.alpha_mode,
+                    material.properties.alpha_cutoff,
                     &Msaa::from_samples(view_key.msaa_samples()),
                 ));
                 let mut mesh_key = *view_key
@@ -1332,14 +1369,10 @@ pub fn queue_material_meshes(
 
             let render_phase_type = if !has_transmission {
                 // Fall back to rendering based on alpha mode when `ScreenSpaceTransmission` is disabled
-                match material.properties.alpha_mode {
-                    AlphaMode::Blend
-                    | AlphaMode::Premultiplied
-                    | AlphaMode::Add
-                    | AlphaMode::Multiply => RenderPhaseType::Transparent,
-                    AlphaMode::Opaque | AlphaMode::AlphaToCoverage => RenderPhaseType::Opaque,
-                    AlphaMode::Mask(_) => RenderPhaseType::AlphaMask,
-                }
+                alpha_mode_render_phase_type(
+                    material.properties.alpha_mode,
+                    material.properties.alpha_cutoff,
+                )
             } else {
                 material.properties.render_phase_type
             };
@@ -1759,18 +1792,16 @@ where
             OpaqueRendererMethod::Auto => default_opaque_render_method.0,
         };
         let alpha_mode = material.alpha_mode();
+        let alpha_cutoff = material.alpha_cutoff();
         let reads_view_transmission_texture = material.reads_view_transmission_texture();
 
         let mesh_pipeline_key_bits = MeshPipelineKey::empty();
         let mesh_pipeline_key_bits = ErasedMeshPipelineKey::new(mesh_pipeline_key_bits);
 
-        let render_phase_type = match alpha_mode {
-            _ if reads_view_transmission_texture => RenderPhaseType::Transmissive,
-            AlphaMode::Blend | AlphaMode::Premultiplied | AlphaMode::Add | AlphaMode::Multiply => {
-                RenderPhaseType::Transparent
-            }
-            AlphaMode::Opaque | AlphaMode::AlphaToCoverage => RenderPhaseType::Opaque,
-            AlphaMode::Mask(_) => RenderPhaseType::AlphaMask,
+        let render_phase_type = if reads_view_transmission_texture {
+            RenderPhaseType::Transmissive
+        } else {
+            alpha_mode_render_phase_type(alpha_mode, alpha_cutoff)
         };
 
         let shaders = material_shaders.shaders.clone();
@@ -1783,6 +1814,7 @@ where
             binding,
             properties: Arc::new(MaterialProperties {
                 alpha_mode,
+                alpha_cutoff,
                 depth_bias: material.depth_bias(),
                 reads_view_transmission_texture,
                 render_phase_type,

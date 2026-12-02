@@ -79,9 +79,15 @@ pub(crate) fn uv_channel(material: &Material, texture_kind: &str, tex_coord: u32
 
 pub(crate) fn alpha_mode(material: &Material) -> AlphaMode {
     match material.alpha_mode() {
-        gltf::material::AlphaMode::Opaque => AlphaMode::Opaque,
-        gltf::material::AlphaMode::Mask => AlphaMode::Mask(material.alpha_cutoff().unwrap_or(0.5)),
+        gltf::material::AlphaMode::Opaque | gltf::material::AlphaMode::Mask => AlphaMode::Opaque,
         gltf::material::AlphaMode::Blend => AlphaMode::Blend,
+    }
+}
+
+pub(crate) fn alpha_cutoff(material: &Material) -> Option<f32> {
+    match material.alpha_mode() {
+        gltf::material::AlphaMode::Mask => Some(material.alpha_cutoff().unwrap_or(0.5)),
+        gltf::material::AlphaMode::Opaque | gltf::material::AlphaMode::Blend => None,
     }
 }
 

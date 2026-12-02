@@ -40,6 +40,9 @@ impl Plugin for ColorMaterialPlugin {
 pub struct ColorMaterial {
     pub color: Color,
     pub alpha_mode: AlphaMode2d,
+    /// Discards fragments whose alpha is below this value; the rest are drawn
+    /// as [`ColorMaterial::alpha_mode`] says. Defaults to `None`.
+    pub alpha_cutoff: Option<f32>,
     pub uv_transform: Affine2,
     #[texture(1)]
     #[sampler(2)]
@@ -59,8 +62,8 @@ impl Default for ColorMaterial {
             color: Color::WHITE,
             uv_transform: Affine2::default(),
             texture: None,
-            // TODO should probably default to AlphaMask once supported?
             alpha_mode: AlphaMode2d::Blend,
+            alpha_cutoff: None,
         }
     }
 }
@@ -93,12 +96,13 @@ bitflags::bitflags! {
     #[repr(transparent)]
     pub struct ColorMaterialFlags: u32 {
         const TEXTURE                    = 1 << 0;
+        /// Fragments below `alpha_cutoff` are discarded
+        const ALPHA_CUTOFF               = 1 << 1;
         /// Bitmask reserving bits for the [`AlphaMode2d`]
-        /// Values are just sequential values bitshifted into
-        /// the bitmask, and can range from 0 to 3.
+        /// Values are bitshifted into the bitmask, and can
+        /// range from 0 to 3. 1 is unused.
         const ALPHA_MODE_RESERVED_BITS   = Self::ALPHA_MODE_MASK_BITS << Self::ALPHA_MODE_SHIFT_BITS;
         const ALPHA_MODE_OPAQUE          = 0 << Self::ALPHA_MODE_SHIFT_BITS;
-        const ALPHA_MODE_MASK            = 1 << Self::ALPHA_MODE_SHIFT_BITS;
         const ALPHA_MODE_BLEND           = 2 << Self::ALPHA_MODE_SHIFT_BITS;
         const NONE                       = 0;
         const UNINITIALIZED              = 0xFFFF;
@@ -127,13 +131,12 @@ impl AsBindGroupShaderType<ColorMaterialUniform> for ColorMaterial {
         }
 
         // Defaults to 0.5 like in 3d
-        let mut alpha_cutoff = 0.5;
+        let alpha_cutoff = self.alpha_cutoff.unwrap_or(0.5);
+        if self.alpha_cutoff.is_some() {
+            flags |= ColorMaterialFlags::ALPHA_CUTOFF;
+        }
         match self.alpha_mode {
             AlphaMode2d::Opaque => flags |= ColorMaterialFlags::ALPHA_MODE_OPAQUE,
-            AlphaMode2d::Mask(c) => {
-                alpha_cutoff = c;
-                flags |= ColorMaterialFlags::ALPHA_MODE_MASK;
-            }
             AlphaMode2d::Blend => flags |= ColorMaterialFlags::ALPHA_MODE_BLEND,
         };
         ColorMaterialUniform {
@@ -154,5 +157,9 @@ impl Material2d for ColorMaterial {
 
     fn alpha_mode(&self) -> AlphaMode2d {
         self.alpha_mode
+    }
+
+    fn alpha_cutoff(&self) -> Option<f32> {
+        self.alpha_cutoff
     }
 }

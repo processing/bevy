@@ -2585,11 +2585,11 @@ pub(crate) fn specialize_shadows(
                 }
 
                 mesh_key |= match material.properties.alpha_mode {
-                    AlphaMode::Mask(_)
-                    | AlphaMode::Blend
+                    AlphaMode::Blend
                     | AlphaMode::Premultiplied
                     | AlphaMode::Add
                     | AlphaMode::AlphaToCoverage => MeshPipelineKey::MAY_DISCARD,
+                    _ if material.properties.alpha_cutoff.is_some() => MeshPipelineKey::MAY_DISCARD,
                     _ => MeshPipelineKey::NONE,
                 };
 

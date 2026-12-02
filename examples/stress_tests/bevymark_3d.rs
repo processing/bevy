@@ -521,14 +521,16 @@ fn init_materials(
     let alpha_mode = match args.alpha_mode {
         AlphaMode::Opaque => bevy::prelude::AlphaMode::Opaque,
         AlphaMode::Blend => bevy::prelude::AlphaMode::Blend,
-        AlphaMode::AlphaMask => bevy::prelude::AlphaMode::Mask(0.5),
+        AlphaMode::AlphaMask => bevy::prelude::AlphaMode::Opaque,
     };
+    let alpha_cutoff = matches!(args.alpha_mode, AlphaMode::AlphaMask).then_some(0.5);
 
     let mut materials = Vec::with_capacity(capacity);
     materials.push(assets.add(StandardMaterial {
         base_color: Color::WHITE,
         base_color_texture: textures.first().cloned(),
         alpha_mode,
+        alpha_cutoff,
         ..default()
     }));
 
@@ -544,6 +546,7 @@ fn init_materials(
                 ),
                 base_color_texture: textures.choose(&mut texture_rng).cloned(),
                 alpha_mode,
+                alpha_cutoff,
                 ..default()
             })
         })

@@ -351,7 +351,7 @@ fn proc_scene(
         {
             mat.flip_normal_map_y = true;
             match mat.alpha_mode {
-                AlphaMode::Mask(_) => {
+                AlphaMode::Opaque if mat.alpha_cutoff.is_some() => {
                     mat.diffuse_transmission = 0.6;
                     mat.double_sided = true;
                     mat.cull_mode = None;

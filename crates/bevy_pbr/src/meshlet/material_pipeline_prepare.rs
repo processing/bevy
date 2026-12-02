@@ -168,6 +168,7 @@ pub fn prepare_material_meshlet_meshes_main_opaque_pass(
 
             if material.properties.render_method != OpaqueRendererMethod::Forward
                 || material.properties.alpha_mode != AlphaMode::Opaque
+                || material.properties.alpha_cutoff.is_some()
                 || material.properties.reads_view_transmission_texture
             {
                 continue;
@@ -340,6 +341,7 @@ pub fn prepare_material_meshlet_meshes_prepass(
             };
 
             if material.properties.alpha_mode != AlphaMode::Opaque
+                || material.properties.alpha_cutoff.is_some()
                 || material.properties.reads_view_transmission_texture
             {
                 continue;

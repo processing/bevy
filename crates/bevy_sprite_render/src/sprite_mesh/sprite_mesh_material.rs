@@ -45,6 +45,7 @@ pub struct SpriteMeshMaterial {
     pub rect: Option<Rect>,
     pub image_mode: SpriteImageMode,
     pub alpha_mode: AlphaMode2d,
+    pub alpha_cutoff: Option<f32>,
     pub anchor: Vec2,
     pub texture_atlas_layout: Option<TextureAtlasLayout>,
     pub texture_atlas_index: usize,
@@ -58,12 +59,13 @@ bitflags::bitflags! {
         const FLIP_Y = 2;
         const TILE_X = 4;
         const TILE_Y = 8;
+        /// Fragments below `alpha_cutoff` are discarded
+        const ALPHA_CUTOFF = 16;
         /// Bitmask reserving bits for the [`AlphaMode2d`]
-        /// Values are just sequential values bitshifted into
-        /// the bitmask, and can range from 0 to 3.
+        /// Values are bitshifted into the bitmask, and can
+        /// range from 0 to 3. 1 is unused.
         const ALPHA_MODE_RESERVED_BITS   = Self::ALPHA_MODE_MASK_BITS << Self::ALPHA_MODE_SHIFT_BITS;
         const ALPHA_MODE_OPAQUE          = 0 << Self::ALPHA_MODE_SHIFT_BITS;
-        const ALPHA_MODE_MASK            = 1 << Self::ALPHA_MODE_SHIFT_BITS;
         const ALPHA_MODE_BLEND           = 2 << Self::ALPHA_MODE_SHIFT_BITS;
         const NONE                       = 0;
         const UNINITIALIZED              = 0xFFFF;
@@ -105,13 +107,12 @@ impl AsBindGroupShaderType<SpriteMeshMaterialUniform> for SpriteMeshMaterial {
         };
 
         let mut flags = SpriteMeshMaterialFlags::NONE;
-        let mut alpha_cutoff = 0.5;
+        let alpha_cutoff = self.alpha_cutoff.unwrap_or(0.5);
+        if self.alpha_cutoff.is_some() {
+            flags |= SpriteMeshMaterialFlags::ALPHA_CUTOFF;
+        }
         match self.alpha_mode {
             AlphaMode2d::Opaque => flags |= SpriteMeshMaterialFlags::ALPHA_MODE_OPAQUE,
-            AlphaMode2d::Mask(c) => {
-                alpha_cutoff = c;
-                flags |= SpriteMeshMaterialFlags::ALPHA_MODE_MASK;
-            }
             AlphaMode2d::Blend => flags |= SpriteMeshMaterialFlags::ALPHA_MODE_BLEND,
         };
 
@@ -330,6 +331,10 @@ impl Material2d for SpriteMeshMaterial {
     fn alpha_mode(&self) -> AlphaMode2d {
         self.alpha_mode
     }
+
+    fn alpha_cutoff(&self) -> Option<f32> {
+        self.alpha_cutoff
+    }
 }
 
 impl SpriteMeshMaterial {
@@ -340,7 +345,6 @@ impl SpriteMeshMaterial {
         let alpha_mode = match sprite.alpha_mode {
             SpriteAlphaMode::Blend => AlphaMode2d::Blend,
             SpriteAlphaMode::Opaque => AlphaMode2d::Opaque,
-            SpriteAlphaMode::Mask(x) => AlphaMode2d::Mask(x),
         };
 
         SpriteMeshMaterial {
@@ -353,6 +357,7 @@ impl SpriteMeshMaterial {
             rect: sprite.rect,
             image_mode: sprite.image_mode,
             alpha_mode,
+            alpha_cutoff: sprite.alpha_cutoff,
             texture_atlas_layout: None,
             texture_atlas_index: 0,
             anchor: Vec2::ZERO,

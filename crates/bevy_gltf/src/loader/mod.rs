@@ -74,7 +74,7 @@ use self::{
     gltf_ext::{
         check_for_cycles, get_linear_textures,
         material::{
-            alpha_mode, material_label, needs_tangents, uv_channel,
+            alpha_cutoff, alpha_mode, material_label, needs_tangents, uv_channel,
             warn_on_differing_texture_transforms,
         },
         mesh::{primitive_name, primitive_topology},
@@ -1567,6 +1567,7 @@ fn load_material(
         ),
         unlit: material.unlit(),
         alpha_mode: alpha_mode(material),
+        alpha_cutoff: alpha_cutoff(material),
         uv_transform,
         clearcoat: clearcoat.clearcoat_factor.unwrap_or_default() as f32,
         clearcoat_perceptual_roughness: clearcoat.clearcoat_roughness_factor.unwrap_or_default()

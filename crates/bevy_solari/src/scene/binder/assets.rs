@@ -204,19 +204,16 @@ impl AssetState {
         let emissive = material.emissive.to_vec3();
         let is_emissive = emissive != Vec3::ZERO;
 
-        let alpha_cutoff = match material.alpha_mode {
-            AlphaMode::Mask(cutoff) => cutoff,
-            // Without MSAA alpha to coverage is treated as a mask with a cutoff of 0.5
-            AlphaMode::AlphaToCoverage => 0.5,
-            AlphaMode::Opaque
-            | AlphaMode::Blend
-            | AlphaMode::Premultiplied
-            | AlphaMode::Add
-            | AlphaMode::Multiply => 0.0,
+        let alpha_cutoff = match (material.alpha_cutoff, material.alpha_mode) {
+            (Some(cutoff), _) => cutoff,
+            // Without MSAA alpha to coverage is treated as a cutoff of 0.5
+            (None, AlphaMode::AlphaToCoverage) => 0.5,
+            (None, _) => 0.0,
         };
         let is_opaque = match material.alpha_mode {
+            _ if material.alpha_cutoff.is_some() => false,
             AlphaMode::Opaque => true,
-            AlphaMode::Mask(_) | AlphaMode::AlphaToCoverage => false,
+            AlphaMode::AlphaToCoverage => false,
             // TODO: Solari doesn't support transparency yet, so these are traced as opaque for now
             #[expect(clippy::match_same_arms, reason = "Transparency not yet supported")]
             AlphaMode::Blend | AlphaMode::Premultiplied | AlphaMode::Add | AlphaMode::Multiply => {

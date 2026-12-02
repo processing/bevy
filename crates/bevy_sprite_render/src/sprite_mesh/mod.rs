@@ -89,15 +89,9 @@ struct SpriteMeshMaterialBucketKey {
     flip_y: bool,
     custom_size: Option<[FloatOrd; 2]>,
     rect: Option<([FloatOrd; 2], [FloatOrd; 2])>,
-    alpha_mode: SpriteAlphaModeKey,
+    alpha_mode: SpriteAlphaMode,
+    alpha_cutoff: Option<FloatOrd>,
     anchor: [FloatOrd; 2],
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum SpriteAlphaModeKey {
-    Opaque,
-    Mask(FloatOrd),
-    Blend,
 }
 
 impl SpriteMeshMaterialBucketKey {
@@ -115,11 +109,8 @@ impl SpriteMeshMaterialBucketKey {
                     r.max.to_array().map(FloatOrd),
                 )
             }),
-            alpha_mode: match sprite.alpha_mode {
-                SpriteAlphaMode::Opaque => SpriteAlphaModeKey::Opaque,
-                SpriteAlphaMode::Mask(mask) => SpriteAlphaModeKey::Mask(FloatOrd(mask)),
-                SpriteAlphaMode::Blend => SpriteAlphaModeKey::Blend,
-            },
+            alpha_mode: sprite.alpha_mode,
+            alpha_cutoff: sprite.alpha_cutoff.map(FloatOrd),
             anchor: anchor.0.to_array().map(FloatOrd),
         }
     }

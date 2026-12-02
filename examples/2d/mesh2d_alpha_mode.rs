@@ -68,7 +68,8 @@ fn setup(
         Mesh2d(mesh_handle.clone()),
         MeshMaterial2d(materials.add(ColorMaterial {
             color: WHITE.into(),
-            alpha_mode: AlphaMode2d::Mask(0.5),
+            alpha_mode: AlphaMode2d::Opaque,
+            alpha_cutoff: Some(0.5),
             texture: Some(texture_handle.clone()),
             ..default()
         })),

@@ -169,6 +169,16 @@ pub trait Material2d: AsBindGroup + Asset + Clone + Sized {
         AlphaMode2d::Opaque
     }
 
+    /// Returns the alpha value below which this material's fragments are discarded.
+    /// Defaults to `None`, which discards nothing.
+    ///
+    /// This is independent of [`Material2d::alpha_mode`]: fragments that pass are
+    /// drawn as that mode says.
+    #[inline]
+    fn alpha_cutoff(&self) -> Option<f32> {
+        None
+    }
+
     /// Customizes the default [`RenderPipelineDescriptor`].
     #[expect(
         unused_variables,
@@ -256,21 +266,15 @@ impl<M: Material2d> AsAssetId for MeshMaterial2d<M> {
 ///
 /// This is very similar to [`AlphaMode`] but this only applies to 2d meshes.
 /// We use a separate type because 2d doesn't support all the transparency modes that 3d does.
-#[derive(Debug, Default, Reflect, Copy, Clone, PartialEq)]
+///
+/// Discarding fragments below an alpha threshold is a separate setting, the
+/// material's alpha cutoff, and combines with either mode.
+#[derive(Debug, Default, Reflect, Copy, Clone, PartialEq, Eq, Hash)]
 #[reflect(Default, Debug, Clone)]
 pub enum AlphaMode2d {
     /// Base color alpha values are overridden to be fully opaque (1.0).
     #[default]
     Opaque,
-    /// Reduce transparency to fully opaque or fully transparent
-    /// based on a threshold.
-    ///
-    /// Compares the base color alpha value to the specified threshold.
-    /// If the value is below the threshold,
-    /// considers the color to be fully transparent (alpha is set to 0.0).
-    /// If it is equal to or above the threshold,
-    /// considers the color to be fully opaque (alpha is set to 1.0).
-    Mask(f32),
     /// The base color alpha value defines the opacity of the color.
     /// Standard alpha-blending is used to blend the fragment's color
     /// with the color behind it.
@@ -281,7 +285,6 @@ impl From<AlphaMode2d> for AlphaMode {
     fn from(alpha_mode: AlphaMode2d) -> Self {
         match alpha_mode {
             AlphaMode2d::Opaque => AlphaMode::Opaque,
-            AlphaMode2d::Mask(mask) => AlphaMode::Mask(mask),
             AlphaMode2d::Blend => AlphaMode::Blend,
         }
     }
@@ -618,15 +621,23 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetMaterial2dBindGroup<I
     }
 }
 
-/// Returns the 2D pipeline key for the given transparent alpha mode.
+/// Returns the 2D pipeline key for the given alpha mode and cutoff.
 ///
-/// If the alpha mode is opaque, or if the alpha mode isn't supported by the 2D
-/// pipeline, returns [`Mesh2dPipelineKey::NONE`].
-pub const fn alpha_mode_pipeline_key_2d(alpha_mode: AlphaMode) -> Mesh2dPipelineKey {
-    match alpha_mode {
+/// If the alpha mode is opaque, or isn't supported by the 2D pipeline, and
+/// there is no cutoff, returns [`Mesh2dPipelineKey::NONE`].
+pub const fn alpha_mode_pipeline_key_2d(
+    alpha_mode: AlphaMode,
+    alpha_cutoff: Option<f32>,
+) -> Mesh2dPipelineKey {
+    let blend = match alpha_mode {
         AlphaMode::Blend => Mesh2dPipelineKey::BLEND_ALPHA,
-        AlphaMode::Mask(_) => Mesh2dPipelineKey::MAY_DISCARD,
         _ => Mesh2dPipelineKey::NONE,
+    };
+    // A cutoff discards under any alpha mode.
+    if alpha_cutoff.is_some() {
+        blend.union(Mesh2dPipelineKey::MAY_DISCARD)
+    } else {
+        blend
     }
 }
 
@@ -933,6 +944,7 @@ pub fn specialize_material2d_meshes(
                     material_2d.properties.mesh_pipeline_key_bits.downcast();
                 mesh_pipeline_key_bits.insert(alpha_mode_pipeline_key_2d(
                     material_2d.properties.alpha_mode,
+                    material_2d.properties.alpha_cutoff,
                 ));
                 let mesh_key = *view_key
                     | Mesh2dPipelineKey::from_bits_retain(mesh.key_bits.bits())
@@ -1122,8 +1134,11 @@ pub fn queue_material2d_meshes(
                 BinnedRenderPhaseType::UnbatchableMesh
             };
 
-            match material_2d.properties.alpha_mode {
-                AlphaMode::Opaque => {
+            match (
+                material_2d.properties.alpha_mode,
+                material_2d.properties.alpha_cutoff,
+            ) {
+                (AlphaMode::Opaque, None) => {
                     let Some(draw_function) = material_2d
                         .properties
                         .get_draw_function(Pass2dOpaqueDrawFunction)
@@ -1146,7 +1161,7 @@ pub fn queue_material2d_meshes(
                         binned_render_phase_type,
                     );
                 }
-                AlphaMode::Mask(_) => {
+                (AlphaMode::Opaque, Some(_)) => {
                     let Some(draw_function) = material_2d
                         .properties
                         .get_draw_function(Pass2dAlphaMaskDrawFunction)
@@ -1276,13 +1291,16 @@ where
         )?;
 
         let mut mesh_pipeline_key_bits = Mesh2dPipelineKey::empty();
-        mesh_pipeline_key_bits.insert(alpha_mode_pipeline_key_2d(material.alpha_mode().into()));
+        mesh_pipeline_key_bits.insert(alpha_mode_pipeline_key_2d(
+            material.alpha_mode().into(),
+            material.alpha_cutoff(),
+        ));
         let mesh_pipeline_key_bits = ErasedMeshPipelineKey::new(mesh_pipeline_key_bits);
 
-        let render_phase_type = match material.alpha_mode() {
-            AlphaMode2d::Opaque => RenderPhaseType::Opaque,
-            AlphaMode2d::Mask(_) => RenderPhaseType::AlphaMask,
-            AlphaMode2d::Blend => RenderPhaseType::Transparent,
+        let render_phase_type = match (material.alpha_mode(), material.alpha_cutoff()) {
+            (AlphaMode2d::Opaque, None) => RenderPhaseType::Opaque,
+            (AlphaMode2d::Opaque, Some(_)) => RenderPhaseType::AlphaMask,
+            (AlphaMode2d::Blend, _) => RenderPhaseType::Transparent,
         };
 
         let draw_opaque_2d = opaque_draw_functions.read().id::<DrawMaterial2d>();
@@ -1306,6 +1324,7 @@ where
             properties: Arc::new(MaterialProperties {
                 depth_bias: material.depth_bias(),
                 alpha_mode: material.alpha_mode().into(),
+                alpha_cutoff: material.alpha_cutoff(),
                 material_layout: Some(material_layout),
                 bindless,
                 base_specialize: Some(base_specialize),

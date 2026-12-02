@@ -47,6 +47,11 @@ pub trait MaterialExtension: Asset + AsBindGroup + Clone + Sized {
         None
     }
 
+    /// Returns this material's alpha cutoff. If `None` is returned, the base material's alpha cutoff will be used.
+    fn alpha_cutoff() -> Option<f32> {
+        None
+    }
+
     /// Controls if the prepass is enabled for the Material.
     /// For more information about what a prepass is, see the [`bevy_core_pipeline::prepass`] docs.
     #[inline]
@@ -271,6 +276,10 @@ impl<B: Material, E: MaterialExtension> Material for ExtendedMaterial<B, E> {
             Some(specified) => specified,
             None => B::alpha_mode(&self.base),
         }
+    }
+
+    fn alpha_cutoff(&self) -> Option<f32> {
+        E::alpha_cutoff().or_else(|| B::alpha_cutoff(&self.base))
     }
 
     fn opaque_render_method(&self) -> OpaqueRendererMethod {

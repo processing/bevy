@@ -694,6 +694,15 @@ pub struct StandardMaterial {
     /// See [`AlphaMode`] for details. Defaults to [`AlphaMode::Opaque`].
     pub alpha_mode: AlphaMode,
 
+    /// Discards fragments whose alpha is below this value; the rest are drawn
+    /// as [`StandardMaterial::alpha_mode`] says. Defaults to `None`.
+    ///
+    /// With [`AlphaMode::Opaque`] this is a cutout: what passes is fully opaque.
+    /// With a blending mode, what passes is still blended.
+    /// With [`AlphaMode::AlphaToCoverage`] nothing is discarded while MSAA is on:
+    /// the cutoff is the alpha at which coverage is one half (0.5 when `None`).
+    pub alpha_cutoff: Option<f32>,
+
     /// Adjust rendered depth.
     ///
     /// A material with a positive depth bias will render closer to the
@@ -788,7 +797,7 @@ pub struct StandardMaterial {
     /// The exposure (brightness) level of the lightmap, if present.
     pub lightmap_exposure: f32,
 
-    /// Render method used for opaque materials. (Where `alpha_mode` is [`AlphaMode::Opaque`] or [`AlphaMode::Mask`])
+    /// Render method used for opaque materials. (Where `alpha_mode` is [`AlphaMode::Opaque`])
     pub opaque_render_method: OpaqueRendererMethod,
 
     /// Used for selecting the deferred lighting pass for deferred materials.
@@ -945,6 +954,7 @@ impl Default for StandardMaterial {
             unlit: false,
             fog_enabled: true,
             alpha_mode: AlphaMode::Opaque,
+            alpha_cutoff: None,
             depth_bias: 0.0,
             depth_map: None,
             parallax_depth_scale: 0.1,
@@ -1015,12 +1025,12 @@ bitflags::bitflags! {
         const SPECULAR_TEXTURE           = 1 << 18;
         const SPECULAR_TINT_TEXTURE      = 1 << 19;
         const METALLIC_ROUGHNESS_RG      = 1 << 20; // Roughness in red, metallic in green
+        const ALPHA_CUTOFF               = 1 << 21; // Fragments below `alpha_cutoff` are discarded
         const ALPHA_MODE_RESERVED_BITS   = Self::ALPHA_MODE_MASK_BITS << Self::ALPHA_MODE_SHIFT_BITS; // ← Bitmask reserving bits for the `AlphaMode`
-        const ALPHA_MODE_OPAQUE          = 0 << Self::ALPHA_MODE_SHIFT_BITS;                          // ← Values are just sequential values bitshifted into
-        const ALPHA_MODE_MASK            = 1 << Self::ALPHA_MODE_SHIFT_BITS;                          //   the bitmask, and can range from 0 to 7.
-        const ALPHA_MODE_BLEND           = 2 << Self::ALPHA_MODE_SHIFT_BITS;                          //
+        const ALPHA_MODE_OPAQUE          = 0 << Self::ALPHA_MODE_SHIFT_BITS;                          // ← Values are bitshifted into the bitmask, and can
+        const ALPHA_MODE_BLEND           = 2 << Self::ALPHA_MODE_SHIFT_BITS;                          //   range from 0 to 7.
         const ALPHA_MODE_PREMULTIPLIED   = 3 << Self::ALPHA_MODE_SHIFT_BITS;                          //
-        const ALPHA_MODE_ADD             = 4 << Self::ALPHA_MODE_SHIFT_BITS;                          //   Right now only values 0–5 are used, which still gives
+        const ALPHA_MODE_ADD             = 4 << Self::ALPHA_MODE_SHIFT_BITS;                          //   Right now values 1 and 7 are unused, which still gives
         const ALPHA_MODE_MULTIPLY        = 5 << Self::ALPHA_MODE_SHIFT_BITS;                          // ← us "room" for two more modes without adding more bits
         const ALPHA_MODE_ALPHA_TO_COVERAGE = 6 << Self::ALPHA_MODE_SHIFT_BITS;
         const NONE                       = 0;
@@ -1199,14 +1209,13 @@ impl AsBindGroupShaderType<StandardMaterialUniform> for StandardMaterial {
                 flags |= StandardMaterialFlags::FLIP_NORMAL_MAP_Y;
             }
         }
-        // NOTE: 0.5 is from the glTF default - do we want this?
-        let mut alpha_cutoff = 0.5;
+        // NOTE: 0.5 is from the glTF default; alpha to coverage uses it without a cutoff.
+        let alpha_cutoff = self.alpha_cutoff.unwrap_or(0.5);
+        if self.alpha_cutoff.is_some() {
+            flags |= StandardMaterialFlags::ALPHA_CUTOFF;
+        }
         match self.alpha_mode {
             AlphaMode::Opaque => flags |= StandardMaterialFlags::ALPHA_MODE_OPAQUE,
-            AlphaMode::Mask(c) => {
-                alpha_cutoff = c;
-                flags |= StandardMaterialFlags::ALPHA_MODE_MASK;
-            }
             AlphaMode::Blend => flags |= StandardMaterialFlags::ALPHA_MODE_BLEND,
             AlphaMode::Premultiplied => flags |= StandardMaterialFlags::ALPHA_MODE_PREMULTIPLIED,
             AlphaMode::Add => flags |= StandardMaterialFlags::ALPHA_MODE_ADD,
@@ -1433,6 +1442,11 @@ impl Material for StandardMaterial {
     #[inline]
     fn alpha_mode(&self) -> AlphaMode {
         self.alpha_mode
+    }
+
+    #[inline]
+    fn alpha_cutoff(&self) -> Option<f32> {
+        self.alpha_cutoff
     }
 
     #[inline]
