@@ -741,6 +741,7 @@ pub struct WireframePipelineKey {
     pub quads: bool,
     pub line_mode: bool,
     pub xray_mode: bool,
+    pub depth_write: bool,
     pub cull_mode: Option<Face>,
 }
 
@@ -762,6 +763,13 @@ impl SpecializedMeshPipeline for Wireframe3dPipeline {
             depth_stencil.depth_write_enabled = Some(false);
         } else {
             descriptor.primitive.cull_mode = key.cull_mode;
+            if !key.depth_write {
+                descriptor
+                    .depth_stencil
+                    .as_mut()
+                    .unwrap()
+                    .depth_write_enabled = Some(false);
+            }
         }
 
         if descriptor.primitive.topology.is_triangles() {
@@ -952,6 +960,8 @@ pub struct WireframeMaterial {
     pub line_width: f32,
     pub topology: WireframeTopology,
     pub xray_mode: bool,
+    /// Whether the wireframe writes depth; an x-ray wireframe never does.
+    pub depth_write: bool,
 }
 
 impl Default for WireframeMaterial {
@@ -961,6 +971,7 @@ impl Default for WireframeMaterial {
             line_width: 1.0,
             topology: WireframeTopology::default(),
             xray_mode: false,
+            depth_write: true,
         }
     }
 }
@@ -970,6 +981,7 @@ pub struct RenderWireframeMaterial {
     pub line_width: f32,
     pub topology: WireframeTopology,
     pub xray_mode: bool,
+    pub depth_write: bool,
 }
 
 #[derive(
@@ -1001,6 +1013,7 @@ impl RenderAsset for RenderWireframeMaterial {
             line_width: source_asset.line_width,
             topology: source_asset.topology,
             xray_mode: source_asset.xray_mode,
+            depth_write: source_asset.depth_write,
         })
     }
 }
@@ -1026,6 +1039,7 @@ pub struct SpecializedWireframePipelineCache {
         (
             MeshPipelineKey,
             MeshVertexBufferLayoutRef,
+            bool,
             bool,
             bool,
             bool,
@@ -1091,6 +1105,7 @@ fn setup_global_wireframe_material(
             line_width: config.default_line_width,
             topology: config.default_topology,
             xray_mode: config.xray_mode,
+            depth_write: true,
         }),
     });
 }
@@ -1130,6 +1145,7 @@ fn wireframe_config_changed(
                 .unwrap_or(config.default_line_width),
             topology: maybe_topology.copied().unwrap_or(config.default_topology),
             xray_mode: maybe_xray.map(|xray| xray.0).unwrap_or(config.xray_mode),
+            depth_write: true,
         });
     }
 }
@@ -1158,6 +1174,7 @@ fn wireframe_color_changed(
                 .unwrap_or(config.default_line_width),
             topology: maybe_topology.copied().unwrap_or(config.default_topology),
             xray_mode: maybe_xray.map(|xray| xray.0).unwrap_or(config.xray_mode),
+            depth_write: true,
         });
     }
 }
@@ -1184,6 +1201,7 @@ fn wireframe_line_width_changed(
             line_width: wireframe_width.width,
             topology: maybe_topology.copied().unwrap_or(config.default_topology),
             xray_mode: maybe_xray.map(|xray| xray.0).unwrap_or(config.xray_mode),
+            depth_write: true,
         });
     }
 }
@@ -1210,6 +1228,7 @@ fn wireframe_topology_changed(
                 .unwrap_or(config.default_line_width),
             topology: *topology,
             xray_mode: maybe_xray.map(|xray| xray.0).unwrap_or(config.xray_mode),
+            depth_write: true,
         });
     }
 }
@@ -1236,6 +1255,7 @@ fn wireframe_xray_changed(
                 .unwrap_or(config.default_line_width),
             topology: maybe_topology.copied().unwrap_or(config.default_topology),
             xray_mode: xray.0,
+            depth_write: true,
         });
     }
 }
@@ -1348,6 +1368,7 @@ fn get_wireframe_material(
                 .unwrap_or(config.default_line_width),
             topology: maybe_topology.copied().unwrap_or(config.default_topology),
             xray_mode: maybe_xray.map(|xray| xray.0).unwrap_or(config.xray_mode),
+            depth_write: true,
         })
     } else {
         // If there's no color specified we can use the global material since it's already set to use the default_color
@@ -1600,6 +1621,7 @@ pub fn specialize_wireframes(
                 .unwrap_or(false);
             let thick = mat.map(|m| m.line_width > 1.0).unwrap_or(false);
             let xray_mode = mat.map(|m| m.xray_mode).unwrap_or(false);
+            let depth_write = mat.map(|m| m.depth_write).unwrap_or(true);
             let wide = thick || quads;
             let line_mode = wide && !thick;
 
@@ -1610,6 +1632,7 @@ pub fn specialize_wireframes(
                     quads,
                     line_mode,
                     xray_mode,
+                    depth_write,
                     config.cull_mode,
                 );
                 *wide_pipeline_cache.entry(cache_key).or_insert_with(|| {
@@ -1619,6 +1642,7 @@ pub fn specialize_wireframes(
                         quads,
                         line_mode,
                         xray_mode,
+                        depth_write,
                         cull_mode: config.cull_mode,
                     };
                     match pipeline.specialize(wireframe_key, &mesh.layout) {
@@ -1636,6 +1660,7 @@ pub fn specialize_wireframes(
                     quads: false,
                     line_mode: false,
                     xray_mode,
+                    depth_write,
                     cull_mode: config.cull_mode,
                 };
                 match pipelines.specialize(&pipeline_cache, &pipeline, wireframe_key, &mesh.layout)
