@@ -13,7 +13,7 @@ use bevy_ecs::{
 };
 use bevy_log::{debug, error};
 use bevy_platform::collections::{HashMap, HashSet};
-use bevy_render::render_asset::RenderAssetBytesPerFrameLimiter;
+use bevy_render::render_asset::{prepare_assets, RenderAsset, RenderAssetBytesPerFrameLimiter};
 use core::marker::PhantomData;
 use thiserror::Error;
 
@@ -157,6 +157,15 @@ impl ErasedRenderAssetDependency for () {
 impl<A: ErasedRenderAsset> ErasedRenderAssetDependency for A {
     fn register_system(render_app: &mut SubApp, system: ScheduleConfigs<ScheduleSystem>) {
         render_app.add_systems(Render, system.after(prepare_erased_assets::<A>));
+    }
+}
+
+/// An [`ErasedRenderAssetDependency`] on a [`RenderAsset`], e.g. `AfterRenderAsset<GpuImage>`.
+pub struct AfterRenderAsset<A: RenderAsset>(PhantomData<fn() -> A>);
+
+impl<A: RenderAsset> ErasedRenderAssetDependency for AfterRenderAsset<A> {
+    fn register_system(render_app: &mut SubApp, system: ScheduleConfigs<ScheduleSystem>) {
+        render_app.add_systems(Render, system.after(prepare_assets::<A>));
     }
 }
 

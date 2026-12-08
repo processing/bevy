@@ -35,7 +35,8 @@ use bevy_platform::hash::FixedHasher;
 use bevy_reflect::{prelude::ReflectDefault, Reflect};
 use bevy_render::camera::{DirtySpecializationSystems, DirtySpecializations, PendingQueues};
 use bevy_render::erased_render_asset::{
-    ErasedRenderAsset, ErasedRenderAssetPlugin, ErasedRenderAssets, PrepareAssetError,
+    AfterRenderAsset, ErasedRenderAsset, ErasedRenderAssetPlugin, ErasedRenderAssets,
+    PrepareAssetError,
 };
 use bevy_render::material_bind_groups::{
     material_uses_bindless_resources, FallbackBuffer, MaterialBindGroupAllocators,
@@ -343,7 +344,11 @@ where
         app.init_asset::<M>()
             .init_resource::<EntitiesNeedingSpecialization<M>>()
             .register_type::<MeshMaterial2d<M>>()
-            .add_plugins(ErasedRenderAssetPlugin::<MeshMaterial2d<M>>::default())
+            // a material's bind group needs its textures prepared first
+            .add_plugins(ErasedRenderAssetPlugin::<
+                MeshMaterial2d<M>,
+                AfterRenderAsset<bevy_render::texture::GpuImage>,
+            >::default())
             .add_systems(
                 PostUpdate,
                 (
