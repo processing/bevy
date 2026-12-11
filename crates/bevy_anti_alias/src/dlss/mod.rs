@@ -24,7 +24,7 @@ use bevy_app::{App, Plugin};
 use bevy_camera::Hdr;
 use bevy_core_pipeline::{
     prepass::{DepthPrepass, MotionVectorPrepass},
-    schedule::{Core3d, Core3dSystems},
+    schedule::{Core3d, Core3dSystems, CorePostProcess, CorePostProcessSystems},
 };
 use bevy_ecs::prelude::*;
 use bevy_math::{UVec2, Vec2};
@@ -182,23 +182,42 @@ impl Plugin for DlssPlugin {
             .add_systems(
                 Render,
                 (
-                    prepare::prepare_dlss::<DlssSuperResolutionFeature>,
-                    prepare::prepare_dlss::<DlssRayReconstructionFeature>,
+                    (
+                        prepare::prepare_dlss::<DlssSuperResolutionFeature>,
+                        prepare::prepare_dlss::<DlssRayReconstructionFeature>,
+                    ),
+                    prepare::share_dlss_render_resolution,
                 )
+                    .chain()
                     .in_set(RenderSystems::PrepareViews)
                     .before(prepare_view_targets),
             );
 
-        app.sub_app_mut(RenderApp).add_systems(
-            Core3d,
-            (node::dlss_super_resolution, node::dlss_ray_reconstruction)
-                .chain()
-                .in_set(Core3dSystems::EarlyPostProcess),
-        );
+        app.sub_app_mut(RenderApp)
+            .add_systems(
+                Core3d,
+                (node::dlss_super_resolution, node::dlss_ray_reconstruction)
+                    .chain()
+                    .in_set(Core3dSystems::EarlyPostProcess),
+            )
+            .add_systems(
+                CorePostProcess,
+                (node::dlss_super_resolution, node::dlss_ray_reconstruction)
+                    .chain()
+                    .in_set(CorePostProcessSystems::EarlyPostProcess),
+            );
     }
 }
 
 /// Camera component to enable DLSS.
+///
+/// DLSS upscales everything in the camera's main texture. When other cameras render into the
+/// same [`MainTexture`](bevy_camera::MainTexture) before this one, they render at the same
+/// [`MainPassResolutionOverride`](bevy_camera::MainPassResolutionOverride), are jittered the same
+/// way, and need `Msaa::Off`. Super resolution also reads their depth and motion vectors, and
+/// works the same on a [`PostProcessCamera`](bevy_camera::PostProcessCamera). Ray reconstruction
+/// reads its guides from the camera's own Solari lighting, so it does nothing on a
+/// [`PostProcessCamera`](bevy_camera::PostProcessCamera).
 #[derive(Component, Reflect, Clone)]
 #[reflect(Component)]
 #[require(TemporalJitter, MipBias, DepthPrepass, MotionVectorPrepass, Hdr)]

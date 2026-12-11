@@ -11,14 +11,22 @@ pub fn extract_dlss<F: DlssFeature>(
     mut main_world: ResMut<MainWorld>,
     cleanup_query: Query<Has<Dlss<F>>>,
 ) {
-    let mut cameras_3d = main_world
-        .query_filtered::<(RenderEntity, &Camera, &Projection, Option<&mut Dlss<F>>), With<Hdr>>();
+    let mut cameras_3d = main_world.query_filtered::<(
+        RenderEntity,
+        &Camera,
+        Option<&Projection>,
+        Option<&mut Dlss<F>>,
+    ), With<Hdr>>();
 
     for (entity, camera, camera_projection, mut dlss) in cameras_3d.iter_mut(&mut main_world) {
         let mut entity_commands = commands
             .get_entity(entity)
             .expect("Camera entity wasn't synced.");
-        if dlss.is_some() && camera.is_active && camera_projection.is_perspective() {
+        // A camera without a projection, such as a `PostProcessCamera`, draws nothing itself.
+        if dlss.is_some()
+            && camera.is_active
+            && camera_projection.is_none_or(Projection::is_perspective)
+        {
             entity_commands.insert(dlss.as_deref().unwrap().clone());
             dlss.as_mut().unwrap().reset = false;
         } else if cleanup_query.get(entity) == Ok(true) {

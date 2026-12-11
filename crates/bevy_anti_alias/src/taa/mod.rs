@@ -1,9 +1,9 @@
 use bevy_app::{App, Plugin};
 use bevy_asset::{embedded_asset, load_embedded_asset, AssetServer};
-use bevy_camera::{Camera, Camera3d};
+use bevy_camera::Camera;
 use bevy_core_pipeline::{
-    prepass::{DepthPrepass, MotionVectorPrepass, ViewPrepassTextures},
-    schedule::{Core3d, Core3dSystems},
+    prepass::{DepthPrepass, MainTextureDepth, MotionVectorPrepass, ViewPrepassTextures},
+    schedule::{Core3d, Core3dSystems, CorePostProcess, CorePostProcessSystems},
     tonemapping::Tonemapping,
     FullscreenShader,
 };
@@ -11,16 +11,17 @@ use bevy_diagnostic::FrameCount;
 use bevy_ecs::{
     error::BevyError,
     prelude::{Component, Entity, ReflectComponent},
-    query::With,
+    query::{Has, With},
     resource::Resource,
     schedule::IntoScheduleConfigs,
     system::{Commands, Query, Res, ResMut},
 };
 use bevy_image::ToExtents;
 use bevy_math::vec2;
+use bevy_platform::collections::HashSet;
 use bevy_reflect::{std_traits::ReflectDefault, Reflect};
 use bevy_render::{
-    camera::{ExtractedCamera, MipBias, TemporalJitter},
+    camera::{ExtractedCamera, ExtractedCameraMainTexture, MipBias, TemporalJitter},
     diagnostic::RecordDiagnostics,
     render_resource::{
         binding_types::{sampler, texture_2d, texture_depth_2d},
@@ -35,7 +36,7 @@ use bevy_render::{
     sync_component::{SyncComponent, SyncComponentPlugin},
     sync_world::RenderEntity,
     texture::{CachedTexture, TextureCache},
-    view::{ExtractedView, Msaa, ViewTarget},
+    view::{main_texture_key, ExtractedView, Msaa, ViewTarget},
     ExtractSchedule, MainWorld, Render, RenderApp, RenderStartup, RenderSystems,
 };
 use bevy_utils::default;
@@ -68,10 +69,15 @@ impl Plugin for TemporalAntiAliasPlugin {
                 ),
             );
 
-        render_app.add_systems(
-            Core3d,
-            temporal_anti_alias.in_set(Core3dSystems::EarlyPostProcess),
-        );
+        render_app
+            .add_systems(
+                Core3d,
+                temporal_anti_alias.in_set(Core3dSystems::EarlyPostProcess),
+            )
+            .add_systems(
+                CorePostProcess,
+                temporal_anti_alias.in_set(CorePostProcessSystems::EarlyPostProcess),
+            );
     }
 }
 
@@ -109,6 +115,11 @@ impl Plugin for TemporalAntiAliasPlugin {
 ///
 /// 1. Write particle motion vectors to the motion vectors prepass texture
 /// 2. Render particles after TAA
+///
+/// TAA resolves everything in the camera's main texture. When other cameras render into the same
+/// [`MainTexture`](bevy_camera::MainTexture) before this one, they are jittered the same way and
+/// write their depth and motion vectors for it, and need [`Msaa::Off`] too. This works the same
+/// on a [`PostProcessCamera`](bevy_camera::PostProcessCamera).
 #[derive(Component, Reflect, Clone)]
 #[reflect(Component, Default, Clone)]
 #[require(TemporalJitter, MipBias, DepthPrepass, MotionVectorPrepass)]
@@ -142,13 +153,21 @@ pub fn temporal_anti_alias(
         &ViewPrepassTextures,
         &TemporalAntiAliasPipelineId,
         &Msaa,
+        Option<&MainTextureDepth>,
     )>,
     pipelines: Option<Res<TaaPipeline>>,
     pipeline_cache: Res<PipelineCache>,
     mut ctx: RenderContext,
 ) {
-    let (camera, view_target, taa_history_textures, prepass_textures, taa_pipeline_id, msaa) =
-        view.into_inner();
+    let (
+        camera,
+        view_target,
+        taa_history_textures,
+        prepass_textures,
+        taa_pipeline_id,
+        msaa,
+        main_texture_depth,
+    ) = view.into_inner();
 
     if *msaa != Msaa::Off {
         warn!("Temporal anti-aliasing requires MSAA to be disabled");
@@ -158,10 +177,14 @@ pub fn temporal_anti_alias(
     let Some(pipelines) = pipelines else {
         return;
     };
-    let (Some(taa_pipeline), Some(prepass_motion_vectors_texture), Some(prepass_depth_texture)) = (
+    // When other views drew into the main texture too, their depth is in `MainTextureDepth`.
+    let depth_texture = main_texture_depth
+        .map(|depth| &depth.0)
+        .or(prepass_textures.depth.as_ref());
+    let (Some(taa_pipeline), Some(prepass_motion_vectors_texture), Some(depth_texture)) = (
         pipeline_cache.get_render_pipeline(taa_pipeline_id.0),
         &prepass_textures.motion_vectors,
-        &prepass_textures.depth,
+        depth_texture,
     ) else {
         return;
     };
@@ -175,7 +198,7 @@ pub fn temporal_anti_alias(
             view_target.source,
             &taa_history_textures.read.default_view,
             &prepass_motion_vectors_texture.texture.default_view,
-            &prepass_depth_texture.texture.default_view,
+            &depth_texture.texture.default_view,
             &pipelines.nearest_sampler,
             &pipelines.linear_sampler,
         )),
@@ -209,7 +232,7 @@ pub fn temporal_anti_alias(
 
     taa_pass.set_render_pipeline(taa_pipeline);
     taa_pass.set_bind_group(0, &taa_bind_group, &[]);
-    if let Some(viewport) = camera.viewport.as_ref() {
+    if let Some(viewport) = camera.main_texture_viewport.as_ref() {
         taa_pass.set_camera_viewport(viewport);
     }
     taa_pass.draw(0..3, 0..1);
@@ -353,17 +376,37 @@ fn extract_taa_settings(mut commands: Commands, mut main_world: ResMut<MainWorld
 
 fn prepare_taa_jitter(
     frame_count: Res<FrameCount>,
-    mut query: Query<
+    mut views: Query<(
         &mut TemporalJitter,
+        &ExtractedCamera,
+        &ExtractedView,
+        &Msaa,
+        Option<&ExtractedCameraMainTexture>,
+        Has<TemporalAntiAliasing>,
+    )>,
+    taa_views: Query<
+        (
+            &ExtractedCamera,
+            &ExtractedView,
+            &Msaa,
+            Option<&ExtractedCameraMainTexture>,
+        ),
         (
             With<TemporalAntiAliasing>,
-            With<Camera3d>,
-            With<TemporalJitter>,
             With<DepthPrepass>,
             With<MotionVectorPrepass>,
         ),
     >,
 ) {
+    // The views that render into a TAA view's main texture before it get a `TemporalJitter`
+    // during extraction. They use the TAA view's offset.
+    let taa_textures: HashSet<_> = taa_views
+        .iter()
+        .map(|(camera, view, msaa, main_texture)| {
+            main_texture_key(camera, view, *msaa, main_texture)
+        })
+        .collect();
+
     // Halton sequence (2, 3) - 0.5
     let halton_sequence = [
         vec2(0.0, 0.0),
@@ -378,8 +421,10 @@ fn prepare_taa_jitter(
 
     let offset = halton_sequence[frame_count.0 as usize % halton_sequence.len()];
 
-    for mut jitter in &mut query {
-        jitter.offset = offset;
+    for (mut jitter, camera, view, msaa, main_texture, taa) in &mut views {
+        if taa || taa_textures.contains(&main_texture_key(camera, view, *msaa, main_texture)) {
+            jitter.offset = offset;
+        }
     }
 }
 
@@ -397,10 +442,10 @@ fn prepare_taa_history_textures(
     cameras: Query<(Entity, &ExtractedView, &ExtractedCamera), With<TemporalAntiAliasing>>,
 ) {
     for (entity, view, camera) in &cameras {
-        if let Some(physical_target_size) = camera.physical_target_size {
+        if let Some(main_texture_size) = camera.main_texture_size {
             let mut texture_descriptor = TextureDescriptor {
                 label: None,
-                size: physical_target_size.to_extents(),
+                size: main_texture_size.to_extents(),
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,

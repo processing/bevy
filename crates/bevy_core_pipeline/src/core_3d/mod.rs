@@ -32,7 +32,10 @@ pub const DEPTH_PREPASS_TEXTURE_SUPPORTED: bool = true;
 
 use core::ops::Range;
 
-use bevy_camera::{Camera, Camera3d, Camera3dDepthLoadOp};
+use bevy_camera::{
+    Camera, Camera3d, Camera3dDepthLoadOp, CameraMainTexture, NormalizedRenderTarget,
+    PostProcessCamera,
+};
 use bevy_diagnostic::FrameCount;
 use bevy_render::{
     batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport},
@@ -50,13 +53,18 @@ pub use main_transparent_pass_3d_node::*;
 use bevy_app::{App, Plugin, PostUpdate};
 use bevy_asset::UntypedAssetId;
 use bevy_color::LinearRgba;
-use bevy_ecs::{entity::EntityHash, prelude::*};
+use bevy_ecs::{
+    entity::{EntityHash, EntityHashMap},
+    prelude::*,
+};
 use bevy_image::ToExtents;
-use bevy_log::warn;
+use bevy_log::{warn, warn_once};
 use bevy_math::{FloatOrd, Vec3};
 use bevy_platform::collections::{HashMap, HashSet};
 use bevy_render::{
-    camera::ExtractedCamera,
+    camera::{
+        ExtractedCamera, ExtractedCameraMainTexture, ExtractedPostProcessCamera, TemporalJitter,
+    },
     extract_component::ExtractComponentPlugin,
     prelude::Msaa,
     render_phase::{
@@ -70,8 +78,8 @@ use bevy_render::{
     renderer::{RenderAdapter, RenderDevice},
     sync_world::{MainEntity, RenderEntity},
     texture::{ColorAttachment, TextureCache},
-    view::{ExtractedView, ViewDepthStencilTexture},
-    Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
+    view::{main_texture_key, ExtractedView, ViewDepthStencilTexture},
+    Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems,
 };
 use nonmax::NonMaxU32;
 
@@ -87,9 +95,9 @@ use crate::{
     },
     prepass::{
         AlphaMask3dPrepass, DeferredPrepass, DeferredPrepassDoubleBuffer, DepthPrepass,
-        DepthPrepassDoubleBuffer, MotionVectorPrepass, NormalPrepass, Opaque3dPrepass,
-        OpaqueNoLightmap3dBatchSetKey, OpaqueNoLightmap3dBinKey, ViewPrepassTextures,
-        MOTION_VECTOR_PREPASS_FORMAT, NORMAL_PREPASS_FORMAT,
+        DepthPrepassDoubleBuffer, MainTextureDepth, MotionVectorPrepass, NormalPrepass,
+        Opaque3dPrepass, OpaqueNoLightmap3dBatchSetKey, OpaqueNoLightmap3dBinKey,
+        ViewPrepassTextures, MOTION_VECTOR_PREPASS_FORMAT, NORMAL_PREPASS_FORMAT,
     },
     schedule::Core3d,
     skybox::SkyboxPlugin,
@@ -127,6 +135,7 @@ impl Plugin for Core3dPlugin {
             .init_resource::<ViewBinnedRenderPhases<Opaque3dDeferred>>()
             .init_resource::<ViewBinnedRenderPhases<AlphaMask3dDeferred>>()
             .init_resource::<ViewSortedRenderPhases<Transparent3d>>()
+            .add_systems(RenderStartup, clear_main_texture_depth_textures)
             .add_systems(ExtractSchedule, extract_core_3d_camera_phases)
             .add_systems(ExtractSchedule, extract_camera_prepass_phase)
             .add_systems(
@@ -536,8 +545,18 @@ pub fn extract_core_3d_camera_phases(
     transparent_3d_phases.retain(|view_entity, _| live_entities.contains(view_entity));
 }
 
-// Extract the render phases for the prepass
+/// The prepasses a camera with [`TemporalJitter`] needs from the cameras that render into its
+/// main texture before it.
+pub struct TemporalPrepasses {
+    /// The camera's [`Camera::order`], and its main world entity to break ties.
+    order: (isize, Entity),
+    /// Whether the camera has a [`DepthPrepass`].
+    depth_prepass: bool,
+    /// Whether the camera has a [`MotionVectorPrepass`].
+    motion_vector_prepass: bool,
+}
 
+// Extract the render phases for the prepass
 pub fn extract_camera_prepass_phase(
     mut commands: Commands,
     mut opaque_3d_prepass_phases: ResMut<ViewBinnedRenderPhases<Opaque3dPrepass>>,
@@ -557,14 +576,76 @@ pub fn extract_camera_prepass_phase(
                 Has<DeferredPrepass>,
                 Has<DepthPrepassDoubleBuffer>,
                 Has<DeferredPrepassDoubleBuffer>,
+                Option<&CameraMainTexture>,
             ),
             With<Camera3d>,
         >,
     >,
+    post_process_cameras: Extract<
+        Query<
+            (
+                RenderEntity,
+                &Camera,
+                Has<DepthPrepass>,
+                Has<MotionVectorPrepass>,
+            ),
+            With<PostProcessCamera>,
+        >,
+    >,
+    temporal_cameras: Extract<
+        Query<
+            (
+                Entity,
+                &Camera,
+                &CameraMainTexture,
+                Has<DepthPrepass>,
+                Has<MotionVectorPrepass>,
+            ),
+            With<TemporalJitter>,
+        >,
+    >,
     mut live_entities: Local<HashSet<RetainedViewEntity>>,
+    mut temporal_prepasses: Local<EntityHashMap<Vec<TemporalPrepasses>>>,
     gpu_preprocessing_support: Res<GpuPreprocessingSupport>,
 ) {
     live_entities.clear();
+
+    // A post-process camera runs no prepass. Its `DepthPrepass` and `MotionVectorPrepass` say
+    // which textures it reads from the cameras before it.
+    for (render_entity, camera, depth_prepass, motion_vector_prepass) in &post_process_cameras {
+        let mut camera_commands = commands
+            .get_entity(render_entity)
+            .expect("Camera entity wasn't synced.");
+        if depth_prepass && camera.is_active {
+            camera_commands.insert(DepthPrepass);
+        } else {
+            camera_commands.remove::<DepthPrepass>();
+        }
+        if motion_vector_prepass && camera.is_active {
+            camera_commands.insert(MotionVectorPrepass);
+        } else {
+            camera_commands.remove::<MotionVectorPrepass>();
+        }
+    }
+
+    // A camera with `TemporalJitter` reads the depth and motion vectors of everything drawn into
+    // its main texture, so the cameras that draw into the texture before it run the prepasses it
+    // has.
+    temporal_prepasses.clear();
+    for (main_entity, camera, main_texture, depth_prepass, motion_vector_prepass) in
+        &temporal_cameras
+    {
+        if camera.is_active && (depth_prepass || motion_vector_prepass) {
+            temporal_prepasses
+                .entry(main_texture.0)
+                .or_default()
+                .push(TemporalPrepasses {
+                    order: (camera.order, main_entity),
+                    depth_prepass,
+                    motion_vector_prepass,
+                });
+        }
+    }
 
     for (
         main_entity,
@@ -577,10 +658,25 @@ pub fn extract_camera_prepass_phase(
         deferred_prepass,
         depth_prepass_double_buffer,
         deferred_prepass_double_buffer,
+        main_texture,
     ) in cameras_3d.iter()
     {
         if !camera.is_active {
             continue;
+        }
+
+        let mut depth_prepass = depth_prepass;
+        let mut motion_vector_prepass = motion_vector_prepass;
+        if let Some(temporal) =
+            main_texture.and_then(|main_texture| temporal_prepasses.get(&main_texture.0))
+        {
+            for temporal in temporal
+                .iter()
+                .filter(|temporal| temporal.order > (camera.order, main_entity))
+            {
+                depth_prepass |= temporal.depth_prepass;
+                motion_vector_prepass |= temporal.motion_vector_prepass;
+            }
         }
 
         // If GPU culling is in use, use it (and indirect mode); otherwise, just
@@ -664,6 +760,21 @@ pub fn extract_camera_prepass_phase(
     alpha_mask_3d_deferred_phases.retain(|view_entity, _| live_entities.contains(view_entity));
 }
 
+/// The depth textures of a [`MainTexture`](bevy_camera::MainTexture), one for each sample count
+/// its cameras use. They stay on its render world entity so depth is kept between updates.
+#[derive(Component, Default)]
+pub struct MainTextureDepthTextures(HashMap<u32, (TextureDescriptor<'static>, CachedTexture)>);
+
+/// This is not required on first startup but is required during render recovery
+fn clear_main_texture_depth_textures(
+    mut commands: Commands,
+    depths: Query<Entity, With<MainTextureDepthTextures>>,
+) {
+    for entity in &depths {
+        commands.entity(entity).remove::<MainTextureDepthTextures>();
+    }
+}
+
 pub fn prepare_core_3d_depth_textures(
     mut commands: Commands,
     mut texture_cache: ResMut<TextureCache>,
@@ -674,10 +785,12 @@ pub fn prepare_core_3d_depth_textures(
         Option<&DepthPrepass>,
         &Camera3d,
         &Msaa,
+        Option<&ExtractedCameraMainTexture>,
     )>,
+    mut main_texture_depth_textures: Query<&mut MainTextureDepthTextures>,
 ) {
     let mut render_target_usage = <HashMap<_, _>>::default();
-    for (_, camera, depth_prepass, camera_3d, _msaa) in &views_3d {
+    for (_, camera, depth_prepass, camera_3d, _msaa, main_texture) in &views_3d {
         // Default usage required to write to the depth texture
         let mut usage: TextureUsages = camera_3d.depth_texture_usages.into();
         if depth_prepass.is_some() {
@@ -685,28 +798,30 @@ pub fn prepare_core_3d_depth_textures(
             usage |= TextureUsages::COPY_SRC;
         }
         render_target_usage
-            .entry(camera.target.clone())
+            .entry(DepthKey::new(camera, main_texture))
             .and_modify(|u| *u |= usage)
             .or_insert_with(|| usage);
     }
 
     let mut textures = <HashMap<_, _>>::default();
-    for (entity, camera, _, camera_3d, msaa) in &views_3d {
-        let Some(physical_target_size) = camera.physical_target_size else {
+    let mut new_depths = EntityHashMap::<MainTextureDepthTextures>::default();
+    for (entity, camera, _, camera_3d, msaa, main_texture) in &views_3d {
+        let Some(main_texture_size) = camera.main_texture_size else {
             continue;
         };
+        let key = DepthKey::new(camera, main_texture);
 
         let cached_texture = textures
-            .entry((camera.target.clone(), msaa))
+            .entry((key.clone(), main_texture_size, msaa))
             .or_insert_with(|| {
                 let usage = *render_target_usage
-                    .get(&camera.target.clone())
+                    .get(&key)
                     .expect("The depth texture usage should already exist for this target");
 
                 let descriptor = TextureDescriptor {
                     label: Some("view_depth_texture"),
                     // The size of the depth texture
-                    size: physical_target_size.to_extents(),
+                    size: main_texture_size.to_extents(),
                     mip_level_count: 1,
                     sample_count: msaa.samples(),
                     dimension: TextureDimension::D2,
@@ -715,7 +830,27 @@ pub fn prepare_core_3d_depth_textures(
                     view_formats: &[],
                 };
 
-                texture_cache.get(&render_device, descriptor)
+                let DepthKey::Explicit(texture_entity) = key else {
+                    return texture_cache.get(&render_device, descriptor);
+                };
+                let depth = match main_texture_depth_textures.get_mut(texture_entity) {
+                    Ok(depth) => depth.into_inner(),
+                    Err(_) => new_depths.entry(texture_entity).or_default(),
+                };
+                match depth.0.get(&msaa.samples()) {
+                    Some((existing, texture)) if *existing == descriptor => texture.clone(),
+                    _ => {
+                        let texture = render_device.create_texture(&descriptor);
+                        let texture = CachedTexture {
+                            default_view: texture.create_view(&Default::default()),
+                            texture,
+                        };
+                        depth
+                            .0
+                            .insert(msaa.samples(), (descriptor, texture.clone()));
+                        texture
+                    }
+                }
             })
             .clone();
 
@@ -727,6 +862,26 @@ pub fn prepare_core_3d_depth_textures(
             },
             None,
         ));
+    }
+
+    for (entity, depth) in new_depths {
+        commands.entity(entity).try_insert(depth);
+    }
+}
+
+/// Views with equal keys share a depth texture when they also have the same size and [`Msaa`].
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum DepthKey {
+    Implicit(Option<NormalizedRenderTarget>),
+    Explicit(Entity),
+}
+
+impl DepthKey {
+    fn new(camera: &ExtractedCamera, main_texture: Option<&ExtractedCameraMainTexture>) -> Self {
+        match main_texture {
+            Some(main_texture) => DepthKey::Explicit(main_texture.entity),
+            None => DepthKey::Implicit(camera.target.clone()),
+        }
     }
 }
 
@@ -775,18 +930,37 @@ pub fn prepare_prepass_textures(
     alpha_mask_3d_prepass_phases: Res<ViewBinnedRenderPhases<AlphaMask3dPrepass>>,
     opaque_3d_deferred_phases: Res<ViewBinnedRenderPhases<Opaque3dDeferred>>,
     alpha_mask_3d_deferred_phases: Res<ViewBinnedRenderPhases<AlphaMask3dDeferred>>,
-    views_3d: Query<(
-        Entity,
-        &ExtractedCamera,
-        &ExtractedView,
-        &Msaa,
-        Has<DepthPrepass>,
-        Has<NormalPrepass>,
-        Has<MotionVectorPrepass>,
-        Has<DeferredPrepass>,
-        Has<DepthPrepassDoubleBuffer>,
-        Has<DeferredPrepassDoubleBuffer>,
-    )>,
+    views_3d: Query<
+        (
+            Entity,
+            &ExtractedCamera,
+            &ExtractedView,
+            &Msaa,
+            Has<DepthPrepass>,
+            Has<NormalPrepass>,
+            Has<MotionVectorPrepass>,
+            Has<DeferredPrepass>,
+            Has<DepthPrepassDoubleBuffer>,
+            Has<DeferredPrepassDoubleBuffer>,
+            Option<&ExtractedCameraMainTexture>,
+            Has<TemporalJitter>,
+        ),
+        Without<ExtractedPostProcessCamera>,
+    >,
+    post_process_views: Query<
+        (
+            Entity,
+            MainEntity,
+            &ExtractedCamera,
+            &ExtractedView,
+            &Msaa,
+            Option<&ExtractedCameraMainTexture>,
+            Has<DepthPrepass>,
+            Has<MotionVectorPrepass>,
+            Has<TemporalJitter>,
+        ),
+        With<ExtractedPostProcessCamera>,
+    >,
 ) {
     let motion_vector_storage_binding = render_adapter
         .get_texture_format_features(MOTION_VECTOR_PREPASS_FORMAT)
@@ -799,7 +973,54 @@ pub fn prepare_prepass_textures(
     let mut deferred_textures1: HashMap<_, _> = <HashMap<_, _>>::default();
     let mut deferred_textures2: HashMap<_, _> = <HashMap<_, _>>::default();
     let mut deferred_lighting_id_textures = <HashMap<_, _>>::default();
-    let mut motion_vectors_textures = <HashMap<_, _>>::default();
+    // Shared by every view on a main texture, so only the first view to write clears it.
+    let mut motion_vectors_attachments = <HashMap<_, _>>::default();
+    let mut main_texture_depths = <HashMap<_, _>>::default();
+
+    // When more than one view renders into a main texture and one of them is jittered with a
+    // depth prepass, the views with a depth prepass write their depth into a shared
+    // `MainTextureDepth`, where the last one drawn wins.
+    let mut views_per_texture = <HashMap<_, (usize, bool)>>::default();
+    let views = views_3d
+        .iter()
+        .map(
+            |(_, camera, view, msaa, depth_prepass, .., main_texture, temporal_jitter)| {
+                (
+                    camera,
+                    view,
+                    msaa,
+                    main_texture,
+                    depth_prepass,
+                    temporal_jitter,
+                )
+            },
+        )
+        .chain(post_process_views.iter().map(
+            |(_, _, camera, view, msaa, main_texture, depth_prepass, _, temporal_jitter)| {
+                (
+                    camera,
+                    view,
+                    msaa,
+                    main_texture,
+                    depth_prepass,
+                    temporal_jitter,
+                )
+            },
+        ));
+    for (camera, view, msaa, main_texture, depth_prepass, temporal_jitter) in views {
+        let Some(main_texture_size) = camera.main_texture_size else {
+            continue;
+        };
+        let key = (
+            main_texture_key(camera, view, *msaa, main_texture),
+            main_texture_size,
+            *msaa,
+        );
+        let (count, temporal) = views_per_texture.entry(key).or_default();
+        *count += 1;
+        *temporal |= depth_prepass && temporal_jitter;
+    }
+
     for (
         entity,
         camera,
@@ -811,6 +1032,8 @@ pub fn prepare_prepass_textures(
         deferred_prepass,
         depth_prepass_double_buffer,
         deferred_prepass_double_buffer,
+        main_texture,
+        _,
     ) in &views_3d
     {
         if !opaque_3d_prepass_phases.contains_key(&view.retained_view_entity)
@@ -822,15 +1045,55 @@ pub fn prepare_prepass_textures(
             continue;
         };
 
-        let Some(physical_target_size) = camera.physical_target_size else {
+        let Some(main_texture_size) = camera.main_texture_size else {
             continue;
         };
 
-        let size = physical_target_size.to_extents();
+        let size = main_texture_size.to_extents();
+        // Prepass textures belong to the main texture the view renders into.
+        let key = (
+            main_texture_key(camera, view, *msaa, main_texture),
+            main_texture_size,
+            *msaa,
+        );
+
+        let combines_depth = views_per_texture
+            .get(&key)
+            .is_some_and(|&(count, temporal)| count > 1 && temporal);
+        let main_texture_depth = (depth_prepass && combines_depth).then(|| {
+            main_texture_depths
+                .entry(key.clone())
+                .or_insert_with(|| {
+                    let descriptor = TextureDescriptor {
+                        label: Some("main_texture_depth"),
+                        size,
+                        mip_level_count: 1,
+                        sample_count: msaa.samples(),
+                        dimension: TextureDimension::D2,
+                        format: CORE_3D_DEPTH_FORMAT,
+                        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    };
+                    DepthStencilAttachment::new(
+                        texture_cache.get(&render_device, descriptor),
+                        None,
+                        Some(0.0),
+                        None,
+                    )
+                })
+                .clone()
+        });
+        if let Some(main_texture_depth) = main_texture_depth {
+            commands
+                .entity(entity)
+                .insert(MainTextureDepth(main_texture_depth));
+        } else {
+            commands.entity(entity).remove::<MainTextureDepth>();
+        }
 
         let cached_depth_texture1 = depth_prepass.then(|| {
             depth_textures1
-                .entry(camera.target.clone())
+                .entry(key.clone())
                 .or_insert_with(|| {
                     let descriptor = TextureDescriptor {
                         label: Some("prepass_depth_texture_1"),
@@ -851,7 +1114,7 @@ pub fn prepare_prepass_textures(
 
         let cached_depth_texture2 = depth_prepass_double_buffer.then(|| {
             depth_textures2
-                .entry(camera.target.clone())
+                .entry(key.clone())
                 .or_insert_with(|| {
                     let descriptor = TextureDescriptor {
                         label: Some("prepass_depth_texture_2"),
@@ -872,7 +1135,7 @@ pub fn prepare_prepass_textures(
 
         let cached_normals_texture = normal_prepass.then(|| {
             normal_textures
-                .entry(camera.target.clone())
+                .entry(key.clone())
                 .or_insert_with(|| {
                     texture_cache.get(
                         &render_device,
@@ -892,11 +1155,11 @@ pub fn prepare_prepass_textures(
                 .clone()
         });
 
-        let cached_motion_vectors_texture = motion_vector_prepass.then(|| {
-            motion_vectors_textures
-                .entry(camera.target.clone())
+        let motion_vectors = motion_vector_prepass.then(|| {
+            motion_vectors_attachments
+                .entry(key.clone())
                 .or_insert_with(|| {
-                    texture_cache.get(
+                    let texture = texture_cache.get(
                         &render_device,
                         TextureDescriptor {
                             label: Some("prepass_motion_vectors_textures"),
@@ -914,14 +1177,18 @@ pub fn prepare_prepass_textures(
                             },
                             view_formats: &[],
                         },
-                    )
+                    );
+                    // Red and Green channels are X and Y components of the motion vectors
+                    // Blue channel doesn't matter, but set to 0.0 for possible faster clear
+                    // https://gpuopen.com/performance/#clears
+                    ColorAttachment::new(texture, None, None, Some(LinearRgba::BLACK.into()))
                 })
                 .clone()
         });
 
         let cached_deferred_texture1 = deferred_prepass.then(|| {
             deferred_textures1
-                .entry(camera.target.clone())
+                .entry(key.clone())
                 .or_insert_with(|| {
                     texture_cache.get(
                         &render_device,
@@ -943,7 +1210,7 @@ pub fn prepare_prepass_textures(
 
         let cached_deferred_texture2 = deferred_prepass_double_buffer.then(|| {
             deferred_textures2
-                .entry(camera.target.clone())
+                .entry(key.clone())
                 .or_insert_with(|| {
                     texture_cache.get(
                         &render_device,
@@ -965,7 +1232,7 @@ pub fn prepare_prepass_textures(
 
         let cached_deferred_lighting_pass_id_texture = deferred_prepass.then(|| {
             deferred_lighting_id_textures
-                .entry(camera.target.clone())
+                .entry(key.clone())
                 .or_insert_with(|| {
                     texture_cache.get(
                         &render_device,
@@ -993,11 +1260,7 @@ pub fn prepare_prepass_textures(
             ),
             normal: cached_normals_texture
                 .map(|t| ColorAttachment::new(t, None, None, Some(LinearRgba::BLACK.into()))),
-            // Red and Green channels are X and Y components of the motion vectors
-            // Blue channel doesn't matter, but set to 0.0 for possible faster clear
-            // https://gpuopen.com/performance/#clears
-            motion_vectors: cached_motion_vectors_texture
-                .map(|t| ColorAttachment::new(t, None, None, Some(LinearRgba::BLACK.into()))),
+            motion_vectors,
             deferred: package_double_buffered_texture(
                 cached_deferred_texture1,
                 cached_deferred_texture2,
@@ -1006,6 +1269,57 @@ pub fn prepare_prepass_textures(
             deferred_lighting_pass_id: cached_deferred_lighting_pass_id_texture
                 .map(|t| ColorAttachment::new(t, None, None, Some(LinearRgba::BLACK.into()))),
             size,
+        });
+    }
+
+    // A post-process camera reads what the cameras before it wrote for its main texture.
+    for (
+        entity,
+        main_entity,
+        camera,
+        view,
+        msaa,
+        main_texture,
+        depth_prepass,
+        motion_vector_prepass,
+        _,
+    ) in &post_process_views
+    {
+        let Some(main_texture_size) = camera.main_texture_size else {
+            commands.entity(entity).remove::<ViewPrepassTextures>();
+            continue;
+        };
+        let key = (
+            main_texture_key(camera, view, *msaa, main_texture),
+            main_texture_size,
+            *msaa,
+        );
+        let depth = depth_prepass
+            .then(|| main_texture_depths.get(&key).cloned())
+            .flatten();
+        let motion_vectors = motion_vector_prepass
+            .then(|| motion_vectors_attachments.get(&key).cloned())
+            .flatten();
+        if (depth_prepass && depth.is_none()) || (motion_vector_prepass && motion_vectors.is_none())
+        {
+            warn_once!(
+                "PostProcessCamera {main_entity} reads depth or motion vectors, but no camera \
+                rendered them into its main texture before it. The cameras before it need \
+                DepthPrepass or MotionVectorPrepass, Msaa::Off, and the same main texture size. \
+                Depth is only shared when a camera on the texture has a TemporalJitter."
+            );
+        }
+        if depth.is_none() && motion_vectors.is_none() {
+            commands.entity(entity).remove::<ViewPrepassTextures>();
+            continue;
+        }
+        commands.entity(entity).insert(ViewPrepassTextures {
+            depth,
+            normal: None,
+            motion_vectors,
+            deferred: None,
+            deferred_lighting_pass_id: None,
+            size: main_texture_size.to_extents(),
         });
     }
 }

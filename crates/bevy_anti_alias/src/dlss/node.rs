@@ -3,7 +3,7 @@ use super::{
     ViewDlssRayReconstructionTextures,
 };
 use bevy_camera::MainPassResolutionOverride;
-use bevy_core_pipeline::prepass::ViewPrepassTextures;
+use bevy_core_pipeline::prepass::{MainTextureDepth, ViewPrepassTextures};
 use bevy_ecs::system::Res;
 use bevy_render::{
     camera::TemporalJitter,
@@ -26,15 +26,27 @@ pub fn dlss_super_resolution(
         &TemporalJitter,
         &ViewTarget,
         &ViewPrepassTextures,
+        Option<&MainTextureDepth>,
     )>,
     adapter: Res<RenderAdapter>,
     mut ctx: RenderContext,
 ) {
-    let (dlss, dlss_context, resolution_override, temporal_jitter, view_target, prepass_textures) =
-        view.into_inner();
+    let (
+        dlss,
+        dlss_context,
+        resolution_override,
+        temporal_jitter,
+        view_target,
+        prepass_textures,
+        main_texture_depth,
+    ) = view.into_inner();
 
-    let (Some(prepass_depth_texture), Some(prepass_motion_vectors_texture)) =
-        (&prepass_textures.depth, &prepass_textures.motion_vectors)
+    // When other views drew into the main texture too, their depth is in `MainTextureDepth`.
+    let depth_texture = main_texture_depth
+        .map(|depth| &depth.0)
+        .or(prepass_textures.depth.as_ref());
+    let (Some(depth_texture), Some(prepass_motion_vectors_texture)) =
+        (depth_texture, &prepass_textures.motion_vectors)
     else {
         return;
     };
@@ -44,7 +56,7 @@ pub fn dlss_super_resolution(
     let render_resolution = resolution_override.0;
     let render_parameters = DlssSuperResolutionRenderParameters {
         color: &view_target.source,
-        depth: &prepass_depth_texture.texture.default_view,
+        depth: &depth_texture.texture.default_view,
         motion_vectors: &prepass_motion_vectors_texture.texture.default_view,
         exposure: DlssSuperResolutionExposure::Automatic, // TODO
         bias: None,                                       // TODO

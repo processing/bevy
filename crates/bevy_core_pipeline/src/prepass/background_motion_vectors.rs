@@ -6,9 +6,15 @@
 //!
 //! This is a general solution that works for any background: skyboxes, atmospheric sky,
 //! solid color backgrounds, etc.
+//!
+//! When several cameras render into one main texture, a camera's background is what the cameras
+//! before it drew, unless it clears the texture. Only the first camera with a motion vector
+//! prepass on the texture, and cameras whose clear color isn't `ClearColorConfig::None`, write
+//! background motion vectors.
 
 use bevy_app::{App, Plugin};
 use bevy_asset::{embedded_asset, load_embedded_asset, AssetServer, Handle};
+use bevy_camera::ClearColorConfig;
 use bevy_ecs::{
     component::Component,
     entity::Entity,
@@ -19,8 +25,10 @@ use bevy_ecs::{
     system::{lifetimeless::Read, Commands, Query, Res, ResMut},
 };
 use bevy_log::warn;
+use bevy_platform::collections::HashMap;
 use bevy_reflect::{std_traits::ReflectDefault, Reflect};
 use bevy_render::{
+    camera::{ExtractedCamera, ExtractedCameraMainTexture},
     extract_component::{ExtractComponent, ExtractComponentPlugin},
     render_resource::{
         binding_types::uniform_buffer, BindGroup, BindGroupEntries, BindGroupLayoutDescriptor,
@@ -30,7 +38,7 @@ use bevy_render::{
     },
     renderer::{RenderAdapter, RenderDevice},
     sync_component::SyncComponent,
-    view::{Msaa, ViewUniform, ViewUniforms},
+    view::{main_texture_key, ExtractedView, Msaa, ViewUniform, ViewUniforms},
     GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSystems,
 };
 use bevy_shader::Shader;
@@ -240,14 +248,38 @@ fn prepare_background_motion_vectors_pipelines(
     mut pipelines: ResMut<SpecializedRenderPipelines<BackgroundMotionVectorsPipeline>>,
     pipeline: Res<BackgroundMotionVectorsPipeline>,
     views: Query<
-        (Entity, Has<NormalPrepass>, &Msaa),
+        (
+            Entity,
+            Has<NormalPrepass>,
+            &Msaa,
+            &ExtractedCamera,
+            &ExtractedView,
+            Option<&ExtractedCameraMainTexture>,
+        ),
         (
             With<MotionVectorPrepass>,
             Without<NoBackgroundMotionVectors>,
         ),
     >,
 ) {
-    for (entity, normal_prepass, msaa) in &views {
+    let mut first_views = <HashMap<_, usize>>::default();
+    for (_, _, msaa, camera, view, main_texture) in &views {
+        let first = first_views
+            .entry(main_texture_key(camera, view, *msaa, main_texture))
+            .or_insert(camera.sorted_camera_index);
+        *first = (*first).min(camera.sorted_camera_index);
+    }
+
+    for (entity, normal_prepass, msaa, camera, view, main_texture) in &views {
+        let first = first_views[&main_texture_key(camera, view, *msaa, main_texture)]
+            == camera.sorted_camera_index;
+        if !first && matches!(camera.clear_color, ClearColorConfig::None) {
+            commands
+                .entity(entity)
+                .remove::<BackgroundMotionVectorsPipelineId>();
+            continue;
+        }
+
         let id = pipelines.specialize(
             &pipeline_cache,
             &pipeline,

@@ -26,6 +26,7 @@
 //! Currently only works for 3D.
 
 pub mod background_motion_vectors;
+pub mod main_texture_depth;
 pub mod node;
 
 pub use background_motion_vectors::{
@@ -33,6 +34,7 @@ pub use background_motion_vectors::{
     BackgroundMotionVectorsPlugin, NoBackgroundMotionVectors,
 };
 use bevy_render::texture::DepthStencilAttachment;
+pub use main_texture_depth::MainTextureDepthPlugin;
 
 use core::ops::Range;
 
@@ -178,6 +180,18 @@ impl ViewPrepassTextures {
             .and_then(|t| t.previous_frame_texture.as_ref().map(|t| &t.default_view))
     }
 }
+
+/// The depth of everything drawn into a main texture so far this frame.
+///
+/// Each view with a [`DepthPrepass`] gets one when more than one view renders into the same main
+/// texture at the same size and [`Msaa`](bevy_render::view::Msaa), and one of those views is
+/// jittered with a depth prepass. After its prepass, the view writes its prepass depth here
+/// wherever that depth isn't 0, the reversed-Z clear value, so a later view covers what an
+/// earlier view drew. The first view to write clears it. A
+/// [`PostProcessCamera`](bevy_camera::PostProcessCamera) reads it as its
+/// [`ViewPrepassTextures::depth`].
+#[derive(Component, Clone)]
+pub struct MainTextureDepth(pub DepthStencilAttachment);
 
 /// Opaque phase of the 3D prepass.
 ///

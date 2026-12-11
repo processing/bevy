@@ -4,7 +4,9 @@
 //! settings match. A camera with [`ClearColorConfig::None`] draws on top of
 //! what the previous camera rendered. Any other clear color clears the whole
 //! texture, even when the camera has a viewport. The cameras from one clear
-//! up to the next form a stack.
+//! up to the next form a stack. Cameras that point at the same
+//! [`MainTexture`](bevy_camera::MainTexture) share it explicitly, and all of
+//! them form one stack.
 //!
 //! Later passes need to know how the main texture is encoded, so every camera
 //! in a stack must use the same compositing space. This module picks that
@@ -23,7 +25,7 @@ use bevy_platform::collections::HashMap;
 use wgpu::TextureFormat;
 
 use super::{main_texture_key, ExtractedView, MainTextureKey, Msaa};
-use crate::camera::ExtractedCamera;
+use crate::camera::{ExtractedCamera, ExtractedCameraMainTexture};
 
 /// The compositing space a camera view actually uses this frame, written by
 /// [`resolve_composition_spaces`].
@@ -71,6 +73,7 @@ pub fn resolve_composition_spaces(
         &ExtractedCamera,
         &ExtractedView,
         &Msaa,
+        Option<&ExtractedCameraMainTexture>,
         Has<Camera2d>,
         &mut ResolvedCompositingSpace,
     )>,
@@ -89,21 +92,23 @@ pub fn resolve_composition_spaces(
 
     let inputs: Vec<(MainTextureKey, SpaceInput)> = views
         .iter()
-        .map(|(entity, camera, view, msaa, is_camera_2d, resolved)| {
-            (
-                main_texture_key(camera, view, *msaa),
-                SpaceInput {
-                    entity,
-                    sorted_index: camera.sorted_camera_index_for_target,
-                    // Extraction seeded each component with the camera's
-                    // own request.
-                    request: resolved.0,
-                    clears: !matches!(camera.clear_color, ClearColorConfig::None),
-                    is_camera_2d,
-                    signed_storage: stores_signed_values(view.target_format),
-                },
-            )
-        })
+        .map(
+            |(entity, camera, view, msaa, main_texture, is_camera_2d, resolved)| {
+                (
+                    main_texture_key(camera, view, *msaa, main_texture),
+                    SpaceInput {
+                        entity,
+                        sorted_index: camera.sorted_camera_index,
+                        // Extraction seeded each component with the camera's
+                        // own request.
+                        request: resolved.0,
+                        clears: !matches!(camera.clear_color, ClearColorConfig::None),
+                        is_camera_2d,
+                        signed_storage: stores_signed_values(view.target_format),
+                    },
+                )
+            },
+        )
         .collect();
 
     let (spaces, diagnostics) = resolve_spaces(inputs);
@@ -138,8 +143,9 @@ pub fn resolve_composition_spaces(
             CompositingSpaceResolutionError::OklabWithoutSignedStorage { entities } => {
                 warn_once!(
                     "CompositingSpace::Oklab on views {entities:?} resolves to linear because \
-                    the main texture format cannot store the signed Oklab channels. Add the Hdr \
-                    component to the camera to get a main texture format that can."
+                    the main texture format cannot store the signed Oklab channels. Use a format \
+                    that can, such as Rgba16Float: add the Hdr component to the camera (on a \
+                    MainTexture, to its lowest order camera), or set MainTexture::format."
                 );
             }
         }
@@ -149,7 +155,7 @@ pub fn resolve_composition_spaces(
 /// Per-view input to [`resolve_spaces`].
 struct SpaceInput {
     entity: Entity,
-    /// The camera's position in its render target's sorted camera order.
+    /// The camera's position in the sorted camera order.
     sorted_index: usize,
     request: Option<CompositingSpace>,
     /// Whether the camera clears the main texture before rendering. False for
@@ -157,8 +163,8 @@ struct SpaceInput {
     clears: bool,
     is_camera_2d: bool,
     /// Whether the main texture format stores signed values, see
-    /// [`stores_signed_values`]. The format is part of the texture key, so
-    /// this is the same for every view in a group.
+    /// [`stores_signed_values`]. Every view in a group renders into the same
+    /// main texture, so this is the same for the whole group.
     signed_storage: bool,
 }
 
@@ -188,9 +194,11 @@ enum CompositingSpaceResolutionError {
 /// Resolves one compositing space per view. Views are grouped by main texture,
 /// and each stack in a group gets one space from [`resolve_members`].
 ///
-/// `sorted_index` must be unique within a group. It is, because
-/// `sort_cameras` numbers cameras per render target and the target is part of
-/// [`MainTextureKey`].
+/// The cameras on an explicit [`MainTexture`](bevy_camera::MainTexture) form
+/// one stack whether or not they clear.
+///
+/// `sorted_index` must be unique within a group. It is, because it is the
+/// camera's position in the global sorted camera order.
 fn resolve_spaces(
     views: impl IntoIterator<Item = (MainTextureKey, SpaceInput)>,
 ) -> (
@@ -205,7 +213,7 @@ fn resolve_spaces(
 
     let mut resolved = EntityHashMap::default();
     let mut diagnostics = Vec::new();
-    for group in groups.values_mut() {
+    for (texture, group) in &mut groups {
         group.sort_unstable_by_key(|view| view.sorted_index);
         debug_assert!(
             group
@@ -213,6 +221,11 @@ fn resolve_spaces(
                 .all(|pair| pair[0].sorted_index != pair[1].sorted_index),
             "sorted camera indices must be unique within a texture group"
         );
+
+        if matches!(texture, MainTextureKey::Explicit(_)) {
+            resolve_members(group, &mut resolved, &mut diagnostics);
+            continue;
+        }
 
         // Split the group into stacks at each camera that clears.
         let mut start = 0;
@@ -343,7 +356,7 @@ mod tests {
     ) -> (MainTextureKey, SpaceInput) {
         let msaa = [Msaa::Off, Msaa::Sample4][texture];
         (
-            (None, TextureFormat::Rgba16Float, msaa),
+            MainTextureKey::Implicit(None, TextureFormat::Rgba16Float, msaa),
             SpaceInput {
                 entity: entity(raw),
                 sorted_index: index,
@@ -460,6 +473,35 @@ mod tests {
         assert_eq!(resolved_for(&resolved, 3), OKLAB);
         assert_eq!(resolved_for(&resolved, 4), OKLAB);
         assert!(diagnostics.is_empty());
+    }
+
+    fn explicit(mut view: (MainTextureKey, SpaceInput)) -> (MainTextureKey, SpaceInput) {
+        view.0 = MainTextureKey::Explicit(entity(100));
+        view
+    }
+
+    #[test]
+    fn explicit_main_texture_is_one_stack_across_clears() {
+        let (resolved, diagnostics) = resolve_spaces([
+            explicit(clearing(view(1, 0, 0, SRGB))),
+            explicit(view(2, 0, 1, None)),
+            explicit(clearing(view(3, 0, 2, None))),
+        ]);
+        assert_eq!(resolved_for(&resolved, 1), SRGB);
+        assert_eq!(resolved_for(&resolved, 2), SRGB);
+        assert_eq!(resolved_for(&resolved, 3), SRGB);
+        assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn explicit_main_texture_with_conflicting_requests_falls_back_to_linear() {
+        let (resolved, diagnostics) = resolve_spaces([
+            explicit(view(1, 0, 0, SRGB)),
+            explicit(clearing(view(2, 0, 1, OKLAB))),
+        ]);
+        assert_eq!(resolved_for(&resolved, 1), None);
+        assert_eq!(resolved_for(&resolved, 2), None);
+        assert!(has_conflict(&diagnostics));
     }
 
     #[test]
