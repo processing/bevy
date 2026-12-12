@@ -180,7 +180,7 @@ impl Plugin for GpuInstanceBatchPlugin {
                     ),
             )
             .add_systems(
-                bevy_core_pipeline::Core3d,
+                RenderGraph,
                 unpack_ranges
                     .after(unpack_bins)
                     .before(early_gpu_preprocess)

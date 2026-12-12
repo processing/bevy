@@ -18,7 +18,7 @@ use bevy_core_pipeline::{
         DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass, PreviousViewData,
         PreviousViewUniformOffset, PreviousViewUniforms,
     },
-    schedule::{Core3d, Core3dSystems},
+    schedule::{camera_driver, Core3d, Core3dSystems},
 };
 use bevy_derive::{Deref, DerefMut};
 use bevy_ecs::{
@@ -27,7 +27,10 @@ use bevy_ecs::{
     prelude::resource_exists,
     query::{Has, Or, With, Without},
     resource::Resource,
-    schedule::{common_conditions::any_match_filter, IntoScheduleConfigs as _},
+    schedule::{
+        common_conditions::{any_match_filter, not},
+        IntoScheduleConfigs as _,
+    },
     system::{Commands, Query, Res, ResMut},
     world::{FromWorld, World},
 };
@@ -45,22 +48,25 @@ use bevy_render::{
         LatePreprocessWorkItemIndirectParameters, PreprocessWorkItem, PreprocessWorkItemBuffers,
         RangeWorkItem, SceneUnpackingBuffers, SceneUnpackingBuffersKey, SceneUnpackingJob,
         UniformAllocationMetadataIndex, UntypedPhaseBatchedInstanceBuffers,
-        UntypedPhaseIndirectParametersBuffers,
+        UntypedPhaseIndirectParametersBuffers, ViewBuildIndirectParametersMetadata,
     },
+    camera::ExtractedCamera,
     diagnostic::RecordDiagnostics as _,
     occlusion_culling::OcclusionCulling,
     render_phase::{GpuRenderBinnedMeshInstance, UNIFORM_ALLOCATION_WORKGROUP_SIZE},
     render_resource::{
         binding_types::{storage_buffer, storage_buffer_read_only, texture_2d, uniform_buffer},
         BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
-        BindingResource, Buffer, BufferBinding, BufferVec, CachedComputePipelineId,
-        ComputePassDescriptor, ComputePipelineDescriptor, DynamicBindGroupLayoutEntries,
-        PartialBufferVec, PipelineCache, RawBufferVec, ShaderStages, ShaderType,
-        SparseBufferUpdateBindGroups, SparseBufferUpdateJobs, SparseBufferUpdatePipelines,
-        SpecializedComputePipeline, SpecializedComputePipelines, TextureSampleType,
-        UninitBufferVec,
+        BindingResource, Buffer, BufferBinding, BufferVec, CachedComputePipelineId, ComputePass,
+        ComputePassDescriptor, ComputePipeline, ComputePipelineDescriptor,
+        DynamicBindGroupLayoutEntries, PartialBufferVec, PipelineCache, RawBufferVec, ShaderStages,
+        ShaderType, SparseBufferUpdateBindGroups, SparseBufferUpdateJobs,
+        SparseBufferUpdatePipelines, SpecializedComputePipeline, SpecializedComputePipelines,
+        TextureSampleType, UninitBufferVec,
     },
-    renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
+    renderer::{
+        RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue, ViewQuery,
+    },
     settings::WgpuFeatures,
     view::{
         ExtractedView, NoIndirectDrawing, RenderVisibilityRanges, RetainedViewEntity, ViewUniform,
@@ -75,11 +81,10 @@ use smallvec::{smallvec, SmallVec};
 use tracing::warn;
 
 use crate::{
-    LightEntity, MeshCullingData, MeshCullingDataBuffer, MeshInputUniform, MeshUniform,
-    PreviousMeshInputUniform,
+    MeshCullingData, MeshCullingDataBuffer, MeshInputUniform, MeshUniform, PreviousMeshInputUniform,
 };
 
-use super::{ShadowView, ViewLightEntities};
+use super::ShadowView;
 
 /// The GPU workgroup size.
 const WORKGROUP_SIZE: usize = 64;
@@ -501,6 +506,10 @@ type WithAnyPrepass = Or<(
     With<DeferredPrepass>,
 )>;
 
+/// Views whose indirect parameters are rebuilt between their own passes, which resets batch sets
+/// for every view of a phase.
+type NeedsPerViewIndirectBuilds = Or<(WithAnyPrepass, With<OcclusionCulling>, With<ShadowView>)>;
+
 impl Plugin for GpuMeshPreprocessPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "mesh_preprocess.wesl");
@@ -550,20 +559,34 @@ impl Plugin for GpuMeshPreprocessPlugin {
                 ),
             )
             .add_systems(
+                RenderGraph,
+                (
+                    allocate_uniforms,
+                    unpack_bins,
+                    early_gpu_preprocess,
+                    main_build_indirect_parameters_for_all_views.run_if(not(any_match_filter::<(
+                        With<ExtractedView>,
+                        NeedsPerViewIndirectBuilds,
+                    )>)),
+                )
+                    .chain()
+                    .run_if(resource_exists::<BatchedInstanceBuffers<
+                        MeshUniform,
+                        MeshInputUniform,
+                    >>)
+                    .in_set(RenderGraphSystems::Render)
+                    .before(camera_driver),
+            )
+            .add_systems(
                 Core3d,
                 (
-                    (
-                        allocate_uniforms,
-                        unpack_bins,
-                        early_gpu_preprocess,
-                        early_prepass_build_indirect_parameters.run_if(any_match_filter::<(
+                    early_prepass_build_indirect_parameters
+                        .run_if(any_match_filter::<(
                             With<PreprocessBindGroups>,
                             Without<SkipGpuPreprocess>,
                             Without<NoIndirectDrawing>,
                             Or<(WithAnyPrepass, With<ShadowView>)>,
-                        )>),
-                    )
-                        .chain()
+                        )>)
                         .before(early_prepass),
                     (
                         late_gpu_preprocess,
@@ -584,6 +607,10 @@ impl Plugin for GpuMeshPreprocessPlugin {
                             Without<SkipGpuPreprocess>,
                             Without<NoIndirectDrawing>,
                         )>)
+                        .run_if(any_match_filter::<(
+                            With<ExtractedView>,
+                            NeedsPerViewIndirectBuilds,
+                        )>)
                         .after(late_prepass_build_indirect_parameters)
                         .after(late_deferred_prepass)
                         .before(Core3dSystems::MainPass),
@@ -599,9 +626,7 @@ impl Plugin for GpuMeshPreprocessPlugin {
 /// performing this on the GPU, we avoid having to traverse every visible mesh
 /// on the CPU every frame.
 pub fn allocate_uniforms(
-    current_view: ViewQuery<Option<&ViewLightEntities>, Without<SkipGpuPreprocess>>,
     view_query: Query<&ExtractedView, Without<SkipGpuPreprocess>>,
-    light_query: Query<&LightEntity>,
     batched_instance_buffers: Res<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>,
     pipeline_cache: Res<PipelineCache>,
     preprocess_pipelines: Res<PreprocessPipelines>,
@@ -653,18 +678,8 @@ pub fn allocate_uniforms(
 
     let pass_span = diagnostics.pass_span(&mut compute_pass, "uniform_allocation");
 
-    // Gather up all views.
-    let view_entity = current_view.entity();
-    let shadow_cascade_views = current_view.into_inner();
-    let all_views =
-        gather_shadow_cascades_for_view(view_entity, shadow_cascade_views, &light_query);
-
     // Loop over each view…
-    for view_entity in all_views {
-        let Ok(view) = view_query.get(view_entity) else {
-            continue;
-        };
-
+    for view in &view_query {
         // …and each phase within each view.
         for phase_type_id in batched_instance_buffers.phase_instance_buffers.keys() {
             let uniform_allocation_buffers_key = SceneUnpackingBuffersKey {
@@ -724,9 +739,7 @@ pub fn allocate_uniforms(
 /// to frame, we avoid having to perform a CPU-side traversal of every mesh
 /// instance every frame.
 pub fn unpack_bins(
-    current_view: ViewQuery<Option<&ViewLightEntities>, Without<SkipGpuPreprocess>>,
     view_query: Query<&ExtractedView, Without<SkipGpuPreprocess>>,
-    light_query: Query<&LightEntity>,
     batched_instance_buffers: Res<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>,
     pipeline_cache: Res<PipelineCache>,
     preprocess_pipelines: Res<PreprocessPipelines>,
@@ -744,12 +757,6 @@ pub fn unpack_bins(
 
     let pass_span = diagnostics.pass_span(&mut compute_pass, "bin_unpacking");
 
-    // Gather up all views.
-    let view_entity = current_view.entity();
-    let shadow_cascade_views = current_view.into_inner();
-    let all_views =
-        gather_shadow_cascades_for_view(view_entity, shadow_cascade_views, &light_query);
-
     // Don't run if the shaders haven't been compiled yet.
     if let Some(bin_unpacking_pipeline_id) = preprocess_pipelines.bin_unpacking.pipeline_id
         && let Some(bin_unpacking_pipeline) =
@@ -758,11 +765,7 @@ pub fn unpack_bins(
         compute_pass.set_pipeline(bin_unpacking_pipeline);
 
         // Loop over each view…
-        for view_entity in all_views {
-            let Ok(view) = view_query.get(view_entity) else {
-                continue;
-            };
-
+        for view in &view_query {
             // …and each phase within each view.
             for phase_type_id in batched_instance_buffers.phase_instance_buffers.keys() {
                 let scene_unpacking_buffers_key = SceneUnpackingBuffersKey {
@@ -863,9 +866,7 @@ pub fn prepare_range_unpacking_bind_groups(
 }
 
 pub fn unpack_ranges(
-    current_view: ViewQuery<Option<&ViewLightEntities>, Without<SkipGpuPreprocess>>,
     view_query: Query<&ExtractedView, Without<SkipGpuPreprocess>>,
-    light_query: Query<&LightEntity>,
     batched_instance_buffers: Res<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>,
     pipeline_cache: Res<PipelineCache>,
     preprocess_pipelines: Res<PreprocessPipelines>,
@@ -878,11 +879,6 @@ pub fn unpack_ranges(
         return;
     };
 
-    let view_entity = current_view.entity();
-    let shadow_cascade_views = current_view.into_inner();
-    let all_views =
-        gather_shadow_cascades_for_view(view_entity, shadow_cascade_views, &light_query);
-
     let diagnostics = render_context.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
     let command_encoder = render_context.command_encoder();
@@ -893,10 +889,7 @@ pub fn unpack_ranges(
     let pass_span = diagnostics.pass_span(&mut compute_pass, "range_unpacking");
     compute_pass.set_pipeline(pipeline);
 
-    for view_entity in all_views {
-        let Ok(view) = view_query.get(view_entity) else {
-            continue;
-        };
+    for view in &view_query {
         for phase_buffers in batched_instance_buffers.phase_instance_buffers.values() {
             let Some(work_item_buffers) = phase_buffers
                 .work_item_buffers
@@ -932,7 +925,6 @@ pub fn unpack_ranges(
 }
 
 pub fn early_gpu_preprocess(
-    current_view: ViewQuery<Option<&ViewLightEntities>, Without<SkipGpuPreprocess>>,
     view_query: Query<
         (
             &ExtractedView,
@@ -943,7 +935,6 @@ pub fn early_gpu_preprocess(
         ),
         Without<SkipGpuPreprocess>,
     >,
-    light_query: Query<&LightEntity>,
     batched_instance_buffers: Res<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>,
     pipeline_cache: Res<PipelineCache>,
     preprocess_pipelines: Res<PreprocessPipelines>,
@@ -961,19 +952,10 @@ pub fn early_gpu_preprocess(
 
     let pass_span = diagnostics.pass_span(&mut compute_pass, "early_mesh_preprocessing");
 
-    let view_entity = current_view.entity();
-    let shadow_cascade_views = current_view.into_inner();
-    let all_views =
-        gather_shadow_cascades_for_view(view_entity, shadow_cascade_views, &light_query);
-
     // Run the compute passes.
-    for view_entity in all_views {
-        let Ok((view, bind_groups, view_uniform_offset, no_indirect_drawing, occlusion_culling)) =
-            view_query.get(view_entity)
-        else {
-            continue;
-        };
-
+    for (view, bind_groups, view_uniform_offset, no_indirect_drawing, occlusion_culling) in
+        &view_query
+    {
         let Some(bind_groups) = bind_groups else {
             continue;
         };
@@ -1120,31 +1102,6 @@ pub fn early_gpu_preprocess(
     }
 
     pass_span.end(&mut compute_pass);
-}
-
-/// A helper function that returns all the shadow cascades that need to be
-/// rendered for the given view, as well as the view itself.
-fn gather_shadow_cascades_for_view(
-    view_entity: Entity,
-    shadow_cascade_views: Option<&ViewLightEntities>,
-    light_query: &Query<&LightEntity>,
-) -> SmallVec<[Entity; 8]> {
-    let mut all_views: SmallVec<[_; 8]> = SmallVec::new();
-    all_views.push(view_entity);
-    if let Some(shadow_cascade_views) = shadow_cascade_views {
-        all_views.extend(
-            shadow_cascade_views
-                .lights
-                .iter()
-                .filter(|light_entity| {
-                    light_query.get(**light_entity).is_ok_and(|light_entity| {
-                        matches!(*light_entity, LightEntity::Directional { .. })
-                    })
-                })
-                .copied(),
-        );
-    }
-    all_views
 }
 
 pub fn late_gpu_preprocess(
@@ -1376,138 +1333,203 @@ pub(crate) fn run_build_indirect_parameters(
     let Some(indirect_parameters_buffers) = indirect_parameters_buffers else {
         return;
     };
-    let Some(view_build_indirect_parameters_uniform_indices) =
-        build_indirect_parameters_uniform_indices.get(&retained_view_entity)
+    let Some(view_metadata) = build_indirect_parameters_uniform_indices.get(&retained_view_entity)
+    else {
+        return;
+    };
+    let Some(pipelines) =
+        BuildIndirectParametersPipelines::get(pipeline_cache, preprocess_phase_pipelines)
     else {
         return;
     };
 
-    let command_encoder = ctx.command_encoder();
+    let mut compute_pass = ctx
+        .command_encoder()
+        .begin_compute_pass(&ComputePassDescriptor {
+            label: Some(label),
+            timestamp_writes: None,
+        });
+    pipelines.reset_batch_sets(
+        &mut compute_pass,
+        build_indirect_params_bind_groups,
+        indirect_parameters_buffers,
+        &[view_metadata],
+    );
+    pipelines.build(
+        &mut compute_pass,
+        build_indirect_params_bind_groups,
+        indirect_parameters_buffers,
+        view_metadata,
+    );
+}
 
-    let mut compute_pass = command_encoder.begin_compute_pass(&ComputePassDescriptor {
-        label: Some(label),
-        timestamp_writes: None,
-    });
-
-    // Fetch the pipeline.
-    let (
-        Some(reset_indirect_batch_sets_pipeline_id),
-        Some(build_indexed_indirect_params_pipeline_id),
-        Some(build_non_indexed_indirect_params_pipeline_id),
-    ) = (
-        preprocess_phase_pipelines
-            .reset_indirect_batch_sets
-            .pipeline_id,
-        preprocess_phase_pipelines
-            .gpu_occlusion_culling_build_indexed_indirect_params
-            .pipeline_id,
-        preprocess_phase_pipelines
-            .gpu_occlusion_culling_build_non_indexed_indirect_params
-            .pipeline_id,
-    )
-    else {
-        warn!("The build indirect parameters pipelines weren't ready");
+/// Builds the main-pass indirect parameters of every camera view in one compute pass, before
+/// any camera renders.
+///
+/// Resetting batch sets touches every view of a phase, so this only runs when no view needs its
+/// indirect parameters rebuilt between its own passes (prepasses, occlusion culling, shadow
+/// views). Otherwise [`main_build_indirect_parameters`] builds them per camera.
+pub fn main_build_indirect_parameters_for_all_views(
+    views: Query<
+        &ExtractedView,
+        (
+            With<ExtractedCamera>,
+            With<PreprocessBindGroups>,
+            Without<ShadowView>,
+            Without<SkipGpuPreprocess>,
+            Without<NoIndirectDrawing>,
+        ),
+    >,
+    preprocess_pipelines: Res<PreprocessPipelines>,
+    build_indirect_params_bind_groups: Option<Res<BuildIndirectParametersBindGroups>>,
+    pipeline_cache: Res<PipelineCache>,
+    indirect_parameters_buffers: Option<Res<IndirectParametersBuffers>>,
+    build_indirect_parameters_uniform_indices: Res<BuildIndirectParametersMetadata>,
+    mut ctx: RenderContext,
+) {
+    let (Some(bind_groups), Some(buffers)) = (
+        build_indirect_params_bind_groups.as_deref(),
+        indirect_parameters_buffers.as_deref(),
+    ) else {
         return;
     };
-
-    let (
-        Some(reset_indirect_batch_sets_pipeline),
-        Some(build_indexed_indirect_params_pipeline),
-        Some(build_non_indexed_indirect_params_pipeline),
-    ) = (
-        pipeline_cache.get_compute_pipeline(reset_indirect_batch_sets_pipeline_id),
-        pipeline_cache.get_compute_pipeline(build_indexed_indirect_params_pipeline_id),
-        pipeline_cache.get_compute_pipeline(build_non_indexed_indirect_params_pipeline_id),
-    )
+    let Some(pipelines) =
+        BuildIndirectParametersPipelines::get(&pipeline_cache, &preprocess_pipelines.main_phase)
     else {
-        // This will happen while the pipeline is being compiled and is fine.
         return;
     };
+    let views: SmallVec<[_; 8]> = views
+        .iter()
+        .filter_map(|view| {
+            build_indirect_parameters_uniform_indices.get(&view.retained_view_entity)
+        })
+        .collect();
+    if views.is_empty() {
+        return;
+    }
 
-    // Loop over each phase. As each has as separate set of buffers, we need to
-    // build indirect parameters individually for each phase.
-    for (phase_type_id, phase_build_indirect_params_bind_groups) in
-        build_indirect_params_bind_groups.iter()
-    {
-        let Some(phase_indirect_parameters_buffers) =
-            indirect_parameters_buffers.get(phase_type_id)
-        else {
-            continue;
+    let mut compute_pass = ctx
+        .command_encoder()
+        .begin_compute_pass(&ComputePassDescriptor {
+            label: Some("main_indirect_parameters_building"),
+            timestamp_writes: None,
+        });
+    pipelines.reset_batch_sets(&mut compute_pass, bind_groups, buffers, &views);
+    for view_metadata in views {
+        pipelines.build(&mut compute_pass, bind_groups, buffers, view_metadata);
+    }
+}
+
+struct BuildIndirectParametersPipelines<'a> {
+    reset_batch_sets: &'a ComputePipeline,
+    indexed: &'a ComputePipeline,
+    non_indexed: &'a ComputePipeline,
+}
+
+impl<'a> BuildIndirectParametersPipelines<'a> {
+    fn get(
+        pipeline_cache: &'a PipelineCache,
+        phase_pipelines: &PreprocessPhasePipelines,
+    ) -> Option<Self> {
+        let (Some(reset_id), Some(indexed_id), Some(non_indexed_id)) = (
+            phase_pipelines.reset_indirect_batch_sets.pipeline_id,
+            phase_pipelines
+                .gpu_occlusion_culling_build_indexed_indirect_params
+                .pipeline_id,
+            phase_pipelines
+                .gpu_occlusion_culling_build_non_indexed_indirect_params
+                .pipeline_id,
+        ) else {
+            warn!("The build indirect parameters pipelines weren't ready");
+            return None;
         };
-        let Some(build_indirect_parameters_uniform_index) =
-            view_build_indirect_parameters_uniform_indices.get(phase_type_id)
-        else {
-            continue;
-        };
+        Some(Self {
+            reset_batch_sets: pipeline_cache.get_compute_pipeline(reset_id)?,
+            indexed: pipeline_cache.get_compute_pipeline(indexed_id)?,
+            non_indexed: pipeline_cache.get_compute_pipeline(non_indexed_id)?,
+        })
+    }
 
-        // Build indexed indirect parameters.
-        if let (
-            Some(reset_indexed_indirect_batch_sets_bind_group),
-            Some(build_indirect_indexed_params_bind_group),
-        ) = (
-            &phase_build_indirect_params_bind_groups.reset_indexed_indirect_batch_sets,
-            &phase_build_indirect_params_bind_groups.build_indexed_indirect,
-        ) {
-            compute_pass.set_pipeline(reset_indirect_batch_sets_pipeline);
-            compute_pass.set_bind_group(0, reset_indexed_indirect_batch_sets_bind_group, &[]);
-            let workgroup_count = phase_indirect_parameters_buffers
-                .batch_set_count(true)
-                .div_ceil(WORKGROUP_SIZE);
-            if workgroup_count > 0 {
-                compute_pass.dispatch_workgroups(workgroup_count as u32, 1, 1);
+    /// Zeroes the batch set draw counts of every phase that one of `views` builds.
+    fn reset_batch_sets(
+        &self,
+        compute_pass: &mut ComputePass,
+        bind_groups: &BuildIndirectParametersBindGroups,
+        buffers: &IndirectParametersBuffers,
+        views: &[&ViewBuildIndirectParametersMetadata],
+    ) {
+        for (phase_type_id, phase_bind_groups) in bind_groups.iter() {
+            let Some(phase_buffers) = buffers.get(phase_type_id) else {
+                continue;
+            };
+            if !views.iter().any(|view| view.contains_key(phase_type_id)) {
+                continue;
             }
-
-            compute_pass.set_pipeline(build_indexed_indirect_params_pipeline);
-
-            for indexed_build_indirect_parameters_metadata in
-                &build_indirect_parameters_uniform_index.indexed
-            {
-                compute_pass.set_bind_group(
-                    0,
-                    build_indirect_indexed_params_bind_group,
-                    &[indexed_build_indirect_parameters_metadata.uniform_offset],
-                );
-                let workgroup_count = indexed_build_indirect_parameters_metadata
-                    .batch_count
-                    .div_ceil(WORKGROUP_SIZE as u32);
+            for (indexed, reset, build) in [
+                (
+                    true,
+                    &phase_bind_groups.reset_indexed_indirect_batch_sets,
+                    &phase_bind_groups.build_indexed_indirect,
+                ),
+                (
+                    false,
+                    &phase_bind_groups.reset_non_indexed_indirect_batch_sets,
+                    &phase_bind_groups.build_non_indexed_indirect,
+                ),
+            ] {
+                let (Some(reset), Some(_)) = (reset, build) else {
+                    continue;
+                };
+                let workgroup_count = phase_buffers
+                    .batch_set_count(indexed)
+                    .div_ceil(WORKGROUP_SIZE);
                 if workgroup_count > 0 {
-                    compute_pass.dispatch_workgroups(workgroup_count, 1, 1);
+                    compute_pass.set_pipeline(self.reset_batch_sets);
+                    compute_pass.set_bind_group(0, reset, &[]);
+                    compute_pass.dispatch_workgroups(workgroup_count as u32, 1, 1);
                 }
             }
         }
+    }
 
-        // Build non-indexed indirect parameters.
-        if let (
-            Some(reset_non_indexed_indirect_batch_sets_bind_group),
-            Some(build_indirect_non_indexed_params_bind_group),
-        ) = (
-            &phase_build_indirect_params_bind_groups.reset_non_indexed_indirect_batch_sets,
-            &phase_build_indirect_params_bind_groups.build_non_indexed_indirect,
-        ) {
-            compute_pass.set_pipeline(reset_indirect_batch_sets_pipeline);
-            compute_pass.set_bind_group(0, reset_non_indexed_indirect_batch_sets_bind_group, &[]);
-            let workgroup_count = phase_indirect_parameters_buffers
-                .batch_set_count(false)
-                .div_ceil(WORKGROUP_SIZE);
-            if workgroup_count > 0 {
-                compute_pass.dispatch_workgroups(workgroup_count as u32, 1, 1);
+    fn build(
+        &self,
+        compute_pass: &mut ComputePass,
+        bind_groups: &BuildIndirectParametersBindGroups,
+        buffers: &IndirectParametersBuffers,
+        view_metadata: &ViewBuildIndirectParametersMetadata,
+    ) {
+        for (phase_type_id, phase_bind_groups) in bind_groups.iter() {
+            if buffers.get(phase_type_id).is_none() {
+                continue;
             }
-
-            compute_pass.set_pipeline(build_non_indexed_indirect_params_pipeline);
-
-            for non_indexed_build_indirect_parameters_metadata in
-                &build_indirect_parameters_uniform_index.non_indexed
-            {
-                compute_pass.set_bind_group(
-                    0,
-                    build_indirect_non_indexed_params_bind_group,
-                    &[non_indexed_build_indirect_parameters_metadata.uniform_offset],
-                );
-                let workgroup_count = non_indexed_build_indirect_parameters_metadata
-                    .batch_count
-                    .div_ceil(WORKGROUP_SIZE as u32);
-                if workgroup_count > 0 {
-                    compute_pass.dispatch_workgroups(workgroup_count, 1, 1);
+            let Some(phase_metadata) = view_metadata.get(phase_type_id) else {
+                continue;
+            };
+            for (pipeline, reset, build, batches) in [
+                (
+                    self.indexed,
+                    &phase_bind_groups.reset_indexed_indirect_batch_sets,
+                    &phase_bind_groups.build_indexed_indirect,
+                    &phase_metadata.indexed,
+                ),
+                (
+                    self.non_indexed,
+                    &phase_bind_groups.reset_non_indexed_indirect_batch_sets,
+                    &phase_bind_groups.build_non_indexed_indirect,
+                    &phase_metadata.non_indexed,
+                ),
+            ] {
+                let (Some(_), Some(build)) = (reset, build) else {
+                    continue;
+                };
+                compute_pass.set_pipeline(pipeline);
+                for batch in batches {
+                    let workgroup_count = batch.batch_count.div_ceil(WORKGROUP_SIZE as u32);
+                    if workgroup_count > 0 {
+                        compute_pass.set_bind_group(0, build, &[batch.uniform_offset]);
+                        compute_pass.dispatch_workgroups(workgroup_count, 1, 1);
+                    }
                 }
             }
         }
