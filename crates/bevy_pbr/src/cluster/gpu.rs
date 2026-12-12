@@ -330,6 +330,16 @@ impl ViewGpuClusteringBuffers {
         self.scratchpad_offsets_and_counts_buffer
             .add_multiple(cluster_count);
     }
+
+    /// Whether any light, reflection probe, irradiance volume or decal needs clustering.
+    fn has_clusterable_objects(&self) -> bool {
+        let metadata = self.cluster_metadata_buffer.get();
+        metadata.clustered_light_count
+            + metadata.reflection_probe_count
+            + metadata.irradiance_volume_count
+            + metadata.decal_count
+            > 0
+    }
 }
 
 /// Stores data associated with reading back clustering statistics from GPU to
@@ -848,6 +858,12 @@ fn cluster_on_gpu(
         trace!("Failed to match view query; not clustering");
         return;
     };
+
+    // The CPU uploads zeroed cluster offsets and counts every frame, which is already the
+    // correct result when nothing is clustered.
+    if !view_gpu_clustering_buffers.has_clusterable_objects() {
+        return;
+    }
 
     let Some(view_clustering_readback_data) = render_view_clustering_readback_data
         .views
@@ -1676,7 +1692,7 @@ pub(crate) fn prepare_clusters_for_gpu_clustering(
         };
 
         // Count the number of each type of clusterable object that we have.
-        let clustered_light_count = gpu_clustered_lights_storage.data.len() as u32;
+        let clustered_light_count = gpu_clustered_lights_storage.light_count() as u32;
         let reflection_probe_count = match maybe_environment_maps {
             Some(view_reflection_probes) => view_reflection_probes.len() as u32,
             None => 0,
