@@ -270,6 +270,10 @@ pub fn camera_driver(
                 bevy_log::info_span!("camera_schedule", camera = root_view.to_string()).entered();
 
             world.run_schedule(schedule);
+
+            if world.resource::<PendingCommandBuffers>().len() >= CAMERA_SUBMIT_THRESHOLD {
+                submit_pending(world);
+            }
         }
     }
     if diagnostics_enabled && !reached_root_camera {
@@ -299,6 +303,17 @@ impl Display for RootView {
             RootView::Auxiliary(entity) => write!(f, "Auxiliary View {:?}", entity),
         }
     }
+}
+
+/// Pending command buffers submitted mid-frame once this many accumulate between views.
+const CAMERA_SUBMIT_THRESHOLD: usize = 64;
+
+fn submit_pending(world: &mut World) {
+    let queue = world.resource::<RenderQueue>().clone();
+    let mut pending = world.resource_mut::<PendingCommandBuffers>();
+    #[cfg(feature = "trace")]
+    let _span = info_span!("queue_submit_chunk", count = pending.len()).entered();
+    queue.submit(pending.finish());
 }
 
 pub(crate) fn submit_pending_command_buffers(
