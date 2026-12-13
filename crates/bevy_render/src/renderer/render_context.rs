@@ -16,6 +16,7 @@ use bevy_ecs::world::unsafe_world_cell::UnsafeWorldCell;
 use bevy_ecs::world::DeferredWorld;
 #[cfg(feature = "trace")]
 use bevy_log::info_span;
+use bevy_platform::sync::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use bevy_tasks::ComputeTaskPool;
 use core::marker::PhantomData;
@@ -150,12 +151,15 @@ fn finish_parallel(
 #[derive(Default)]
 struct RenderContextStateInner {
     command_encoder: Option<CommandEncoder>,
+    /// Whether `command_encoder` is borrowed from the view's [`ViewCommandEncoder`].
+    from_view: bool,
     commands: Vec<PendingCommandBuffer>,
     render_device: Option<RenderDevice>,
 }
 
 impl RenderContextStateInner {
     fn flush_encoder(&mut self) {
+        self.from_view = false;
         if let Some(encoder) = self.command_encoder.take() {
             self.commands.push(PendingCommandBuffer::Encoder {
                 encoder,
@@ -227,6 +231,66 @@ impl SystemBuffer for RenderContextState {
     }
 }
 
+enum ViewEncoderSlot {
+    /// No system of the view has recorded yet.
+    Empty,
+    /// The encoder, waiting for the next system.
+    Available(CommandEncoder),
+    /// A running system has the encoder.
+    Held,
+}
+
+wgpu_wrapper!(struct WgpuViewEncoderSlot(ViewEncoderSlot));
+
+/// The command encoder the systems of a view's render schedule record into one after another, so
+/// a view submits one command buffer instead of one per system.
+///
+/// The camera driver inserts it around each view's schedule and takes the encoder afterwards. A
+/// [`RenderContext`] borrows the encoder the first time its system records and returns it when
+/// the system finishes; a system running alongside the borrower records into its own encoder.
+#[derive(Resource)]
+pub struct ViewCommandEncoder(Mutex<WgpuViewEncoderSlot>);
+
+impl Default for ViewCommandEncoder {
+    fn default() -> Self {
+        Self(Mutex::new(WgpuViewEncoderSlot::new(ViewEncoderSlot::Empty)))
+    }
+}
+
+impl ViewCommandEncoder {
+    /// Takes the encoder the view's systems recorded into, if any did.
+    pub fn take(&self) -> Option<CommandEncoder> {
+        let mut slot = self.0.lock().ok()?;
+        match core::mem::replace(&mut **slot, ViewEncoderSlot::Empty) {
+            ViewEncoderSlot::Available(encoder) => Some(encoder),
+            ViewEncoderSlot::Empty | ViewEncoderSlot::Held => None,
+        }
+    }
+
+    /// The view's encoder for a system to record into, or `None` while another system has it.
+    fn borrow(&self, render_device: &RenderDevice) -> Option<CommandEncoder> {
+        let mut slot = self.0.lock().ok()?;
+        match core::mem::replace(&mut **slot, ViewEncoderSlot::Held) {
+            ViewEncoderSlot::Available(encoder) => Some(encoder),
+            ViewEncoderSlot::Empty => Some(render_device.create_command_encoder(
+                &wgpu::CommandEncoderDescriptor {
+                    label: Some("view"),
+                },
+            )),
+            ViewEncoderSlot::Held => None,
+        }
+    }
+
+    fn give_back(&self, encoder: Option<CommandEncoder>) {
+        if let Ok(mut slot) = self.0.lock() {
+            **slot = match encoder {
+                Some(encoder) => ViewEncoderSlot::Available(encoder),
+                None => ViewEncoderSlot::Empty,
+            };
+        }
+    }
+}
+
 /// A system parameter that provides access to a command encoder and render device for issuing
 /// rendering commands inside any system running beneath the root [`super::RenderGraph`] schedule in the
 /// [`super::render_system`] system.
@@ -236,6 +300,19 @@ pub struct RenderContext<'w, 's> {
     system_name: SystemName,
     render_device: Res<'w, RenderDevice>,
     diagnostics_recorder: Option<Res<'w, DiagnosticsRecorder>>,
+    view_encoder: Option<Res<'w, ViewCommandEncoder>>,
+}
+
+impl Drop for RenderContext<'_, '_> {
+    fn drop(&mut self) {
+        let state = &mut *self.state.0;
+        if state.from_view {
+            state.from_view = false;
+            if let Some(view_encoder) = self.view_encoder.as_ref() {
+                view_encoder.give_back(state.command_encoder.take());
+            }
+        }
+    }
 }
 
 impl<'w, 's> RenderContext<'w, 's> {
@@ -258,7 +335,23 @@ impl<'w, 's> RenderContext<'w, 's> {
     /// Returns the current command encoder, creating one if it does not already exist.
     pub fn command_encoder(&mut self) -> &mut CommandEncoder {
         self.ensure_device();
+        self.borrow_view_encoder();
         self.state.command_encoder(self.system_name.as_str())
+    }
+
+    fn borrow_view_encoder(&mut self) {
+        let state = &mut *self.state.0;
+        if state.command_encoder.is_some() {
+            return;
+        }
+        if let Some(encoder) = self
+            .view_encoder
+            .as_ref()
+            .and_then(|view| view.borrow(&self.render_device))
+        {
+            state.command_encoder = Some(encoder);
+            state.from_view = true;
+        }
     }
 
     /// Begins a tracked render pass with the given descriptor.
@@ -267,6 +360,7 @@ impl<'w, 's> RenderContext<'w, 's> {
         descriptor: RenderPassDescriptor<'_>,
     ) -> TrackedRenderPass<'a> {
         self.ensure_device();
+        self.borrow_view_encoder();
 
         let command_encoder = self.state.0.command_encoder.get_or_insert_with(|| {
             self.render_device
@@ -281,6 +375,13 @@ impl<'w, 's> RenderContext<'w, 's> {
 
     /// Adds a finished command buffer to be submitted later.
     pub fn add_command_buffer(&mut self, command_buffer: CommandBuffer) {
+        // what the view recorded so far runs before `command_buffer`, and the next system starts
+        // a new view encoder
+        if self.state.0.from_view
+            && let Some(view_encoder) = self.view_encoder.as_ref()
+        {
+            view_encoder.give_back(None);
+        }
         self.state.flush_encoder();
         self.state
             .0

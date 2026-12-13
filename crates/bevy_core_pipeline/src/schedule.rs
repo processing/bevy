@@ -28,7 +28,7 @@ use bevy_render::{
         CommandEncoderDescriptor, LoadOp, Operations, RenderPassColorAttachment,
         RenderPassDescriptor, StoreOp,
     },
-    renderer::{CurrentView, PendingCommandBuffers, RenderDevice, RenderQueue},
+    renderer::{CurrentView, PendingCommandBuffers, RenderDevice, RenderQueue, ViewCommandEncoder},
     sync_world::MainEntity,
     view::ExtractedWindow,
 };
@@ -269,7 +269,16 @@ pub fn camera_driver(
             let _span =
                 bevy_log::info_span!("camera_schedule", camera = root_view.to_string()).entered();
 
+            world.insert_resource(ViewCommandEncoder::default());
             world.run_schedule(schedule);
+            if let Some(encoder) = world
+                .remove_resource::<ViewCommandEncoder>()
+                .and_then(|view| view.take())
+            {
+                world
+                    .resource_mut::<PendingCommandBuffers>()
+                    .push_encoder(encoder, "view");
+            }
 
             if world.resource::<PendingCommandBuffers>().len() >= CAMERA_SUBMIT_THRESHOLD {
                 submit_pending(world);
