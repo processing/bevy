@@ -256,6 +256,8 @@ pub struct ViewClusterBindings {
     n_indices: usize,
     n_offsets: usize,
     buffers: ViewClusterBuffers,
+    /// The cluster and index counts the GPU buffers were last uploaded with, empty, if they were.
+    pub(crate) uploaded_empty: Option<(usize, usize)>,
 }
 
 pub fn init_global_clusterable_object_meta(
@@ -602,6 +604,7 @@ impl ViewClusterBindings {
             n_indices: 0,
             n_offsets: 0,
             buffers: ViewClusterBuffers::new(buffer_binding_type),
+            uploaded_empty: None,
         }
     }
 

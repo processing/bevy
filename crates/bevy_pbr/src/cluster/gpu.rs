@@ -1724,11 +1724,19 @@ pub(crate) fn prepare_clusters_for_gpu_clustering(
 
         let mut entity_commands = commands.entity(view_entity);
 
+        let index_capacity = view_clustering_buffer_size_data.max_index_list_capacity;
+        let empty =
+            clustered_light_count + reflection_probe_count + irradiance_volume_count + decal_count
+                == 0;
         if let Some(mut bindings) = maybe_existing_cluster_bindings {
-            bindings.clear();
-            bindings.reserve_clusters(cluster_count);
-            bindings.reserve_indices(view_clustering_buffer_size_data.max_index_list_capacity);
-            bindings.write_buffers(render_device, &render_queue);
+            // clustering is skipped for an empty view, so zeros uploaded before are still there
+            if !(empty && bindings.uploaded_empty == Some((cluster_count, index_capacity))) {
+                bindings.clear();
+                bindings.reserve_clusters(cluster_count);
+                bindings.reserve_indices(index_capacity);
+                bindings.write_buffers(render_device, &render_queue);
+                bindings.uploaded_empty = empty.then_some((cluster_count, index_capacity));
+            }
         } else {
             let mut bindings =
                 ViewClusterBindings::new(BufferBindingType::Storage { read_only: false });
