@@ -60,6 +60,7 @@ impl Core3d {
         use Core3dSystems::*;
 
         let mut schedule = Schedule::new(Self);
+        schedule.set_executor(bevy_ecs::schedule::SingleThreadedExecutor::new());
 
         schedule.set_build_settings(ScheduleBuildSettings {
             auto_insert_apply_deferred: false,
