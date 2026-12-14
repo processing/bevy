@@ -125,6 +125,10 @@ where
     /// have one entity in it.
     pub multidrawable_meshes: IndexMap<BPI::BatchSetKey, RenderMultidrawableBatchSet<BPI>>,
 
+    /// GPU buffers of batch sets that emptied, kept for the next batch set this phase makes so
+    /// that an entity moving between batch sets doesn't allocate new buffers.
+    spare_gpu_buffers: Vec<RenderMultidrawableBatchSetGpuBuffers>,
+
     /// The bins corresponding to batchable items that aren't multidrawable.
     ///
     /// For multidrawable entities, use `multidrawable_meshes`; for
@@ -276,6 +280,14 @@ impl RenderMultidrawableBatchSetGpuBuffers {
             bin_index_to_bin_metadata_index_buffer,
             fan_buffer,
         }
+    }
+
+    /// Empties the buffers, keeping their GPU allocations.
+    fn clear(&mut self) {
+        self.render_binned_mesh_instance_buffer.clear();
+        self.bin_metadata_buffer.clear();
+        self.bin_index_to_bin_metadata_index_buffer.clear();
+        self.fan_buffer.clear();
     }
 
     /// Inserts an entity into the GPU buffers and returns its index.
@@ -525,9 +537,11 @@ where
 {
     /// Creates a new [`RenderMultidrawableBatchSet`] containing an empty set of
     /// bins.
-    fn new() -> RenderMultidrawableBatchSet<BPI> {
+    fn new(
+        gpu_buffers: Option<RenderMultidrawableBatchSetGpuBuffers>,
+    ) -> RenderMultidrawableBatchSet<BPI> {
         RenderMultidrawableBatchSet {
-            gpu_buffers: RenderMultidrawableBatchSetGpuBuffers::new(),
+            gpu_buffers: gpu_buffers.unwrap_or_else(RenderMultidrawableBatchSetGpuBuffers::new),
             bin_key_to_bin_index: HashMap::default(),
             bins: vec![],
             bin_free_list: vec![],
@@ -1111,7 +1125,8 @@ where
                             .insert(bin_key.clone(), main_entity, input_uniform_index);
                     }
                     indexmap::map::Entry::Vacant(entry) => {
-                        let mut new_batch_set = RenderMultidrawableBatchSet::new();
+                        let mut new_batch_set =
+                            RenderMultidrawableBatchSet::new(self.spare_gpu_buffers.pop());
                         new_batch_set.insert(bin_key.clone(), main_entity, input_uniform_index);
                         entry.insert(new_batch_set);
                     }
@@ -1506,6 +1521,7 @@ where
                 main_entity,
                 cached_bin_key,
                 &mut self.multidrawable_meshes,
+                &mut self.spare_gpu_buffers,
                 &mut self.batchable_meshes,
                 &mut self.unbatchable_meshes,
                 &mut self.non_mesh_items,
@@ -1525,6 +1541,7 @@ fn remove_entity_from_bin<BPI>(
     entity: MainEntity,
     entity_bin_key: &CachedBinKey<BPI>,
     multidrawable_meshes: &mut IndexMap<BPI::BatchSetKey, RenderMultidrawableBatchSet<BPI>>,
+    spare_gpu_buffers: &mut Vec<RenderMultidrawableBatchSetGpuBuffers>,
     batchable_meshes: &mut IndexMap<(BPI::BatchSetKey, BPI::BinKey), RenderBin>,
     unbatchable_meshes: &mut IndexMap<(BPI::BatchSetKey, BPI::BinKey), UnbatchableBinnedEntities>,
     non_mesh_items: &mut IndexMap<(BPI::BatchSetKey, BPI::BinKey), NonMeshEntities>,
@@ -1545,7 +1562,9 @@ fn remove_entity_from_bin<BPI>(
                 // the order, but that's OK because we're going to sort the bin
                 // afterwards.
                 if batch_set_entry.get_mut().is_empty() {
-                    batch_set_entry.swap_remove();
+                    let mut gpu_buffers = batch_set_entry.swap_remove().gpu_buffers;
+                    gpu_buffers.clear();
+                    spare_gpu_buffers.push(gpu_buffers);
                 }
             }
         }
@@ -1615,6 +1634,7 @@ where
     fn new(gpu_preprocessing: GpuPreprocessingMode) -> Self {
         Self {
             multidrawable_meshes: IndexMap::default(),
+            spare_gpu_buffers: Vec::new(),
             batchable_meshes: IndexMap::default(),
             unbatchable_meshes: IndexMap::default(),
             non_mesh_items: IndexMap::default(),
