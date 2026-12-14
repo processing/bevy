@@ -494,11 +494,12 @@ pub fn prepare_clusters_for_cpu_clustering(
     render_queue: Res<RenderQueue>,
     mesh_pipeline: Res<MeshPipeline>,
     global_clusterable_object_meta: Res<GlobalClusterableObjectMeta>,
-    views: Query<(
+    mut views: Query<(
         Entity,
         &ExtractedClusterableObjects,
         Option<&RenderViewLightProbes<EnvironmentMapLight>>,
         Option<&RenderViewLightProbes<IrradianceVolume>>,
+        Option<&mut ViewClusterBindings>,
     )>,
 ) {
     let render_device = render_device.into_inner();
@@ -506,9 +507,33 @@ pub fn prepare_clusters_for_cpu_clustering(
         mesh_pipeline.clustered_forward_buffer_binding_type,
         BufferBindingType::Storage { .. }
     );
-    for (entity, extracted_clusters, maybe_environment_maps, maybe_irradiance_volumes) in &views {
-        let mut view_clusters_bindings =
-            ViewClusterBindings::new(mesh_pipeline.clustered_forward_buffer_binding_type);
+    for (
+        entity,
+        extracted_clusters,
+        maybe_environment_maps,
+        maybe_irradiance_volumes,
+        existing_bindings,
+    ) in &mut views
+    {
+        // a cluster header with nothing after it is an empty cluster
+        let empty = extracted_clusters
+            .data
+            .iter()
+            .all(|record| matches!(record, ExtractedClusterableObjectElement::ClusterHeader(_)));
+        let cluster_count = extracted_clusters.data.len();
+        let mut new_bindings = None;
+        let view_clusters_bindings = match existing_bindings {
+            Some(bindings) => {
+                let bindings = bindings.into_inner();
+                if empty && bindings.uploaded_empty == Some((cluster_count, 0)) {
+                    continue;
+                }
+                bindings
+            }
+            None => new_bindings.insert(ViewClusterBindings::new(
+                mesh_pipeline.clustered_forward_buffer_binding_type,
+            )),
+        };
         view_clusters_bindings.clear();
 
         for record in &extracted_clusters.data {
@@ -589,8 +614,11 @@ pub fn prepare_clusters_for_cpu_clustering(
         }
 
         view_clusters_bindings.write_buffers(render_device, &render_queue);
+        view_clusters_bindings.uploaded_empty = empty.then_some((cluster_count, 0));
 
-        commands.entity(entity).insert(view_clusters_bindings);
+        if let Some(bindings) = new_bindings {
+            commands.entity(entity).insert(bindings);
+        }
     }
 }
 
