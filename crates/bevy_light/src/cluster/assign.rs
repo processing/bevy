@@ -341,6 +341,15 @@ pub(crate) fn assign_objects_to_clusters(
 
         let mut requested_cluster_dimensions = config.dimensions_for_screen_size(screen_size);
 
+        // with CPU clustering, a view no clusterable object reaches needs only one empty cluster
+        if global_cluster_settings.gpu_clustering.is_none()
+            && !clusterable_objects
+                .iter()
+                .any(|object| view_layers.intersects(&object.render_layers))
+        {
+            requested_cluster_dimensions = UVec3::ONE;
+        }
+
         let world_from_view = camera_transform.affine();
         let view_from_world_scale = camera_transform.compute_transform().scale.recip();
         let view_from_world_scale_max = view_from_world_scale.abs().max_element();
