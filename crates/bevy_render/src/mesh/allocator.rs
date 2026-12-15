@@ -321,8 +321,7 @@ impl MeshAllocator {
     /// Single-binding meshes use the slab allocation offset; multi-binding
     /// meshes (which use dedicated buffers) always have offset 0.
     pub fn mesh_base_vertex(&self, mesh_id: &AssetId<Mesh>) -> Option<u32> {
-        self.mesh_vertex_slice(mesh_id, 0)
-            .map(|s| s.range.start)
+        self.mesh_vertex_slice(mesh_id, 0).map(|s| s.range.start)
     }
 
     /// Returns the buffer and range within that buffer of the vertex data for
@@ -335,10 +334,7 @@ impl MeshAllocator {
         binding_index: u8,
     ) -> Option<MeshBufferSlice<'_>> {
         self.slab_allocation_slice(
-            &MeshAllocationKey::new(
-                *mesh_id,
-                ElementClass::Vertex { binding_index },
-            ),
+            &MeshAllocationKey::new(*mesh_id, ElementClass::Vertex { binding_index }),
             *self.mesh_id_to_vertex_slab(mesh_id, binding_index)?,
         )
     }
@@ -357,10 +353,7 @@ impl MeshAllocator {
     /// Returns the slab ID of the morph target data for the mesh with the
     /// given ID, if it has morph targets.
     #[cfg(feature = "morph")]
-    pub fn mesh_morph_target_slab(
-        &self,
-        mesh_id: &AssetId<Mesh>,
-    ) -> Option<MeshSlabId> {
+    pub fn mesh_morph_target_slab(&self, mesh_id: &AssetId<Mesh>) -> Option<MeshSlabId> {
         self.mesh_id_to_morph_target_slab(mesh_id).copied()
     }
 
@@ -1119,8 +1112,8 @@ mod tests {
             &render_queue,
         );
         assert_eq!(mesh_allocator.slab_count(), 1);
-        let original_slab =
-            mesh_allocator.key_to_slab[&MeshAllocationKey::new(mesh_id, ElementClass::Vertex { binding_index: 0 })];
+        let original_slab = mesh_allocator.key_to_slab
+            [&MeshAllocationKey::new(mesh_id, ElementClass::Vertex { binding_index: 0 })];
 
         // Adding a normal attribute widens the vertex, which needs a slab with a
         // different element layout.
@@ -1134,8 +1127,8 @@ mod tests {
             &render_queue,
         );
 
-        let new_slab =
-            mesh_allocator.key_to_slab[&MeshAllocationKey::new(mesh_id, ElementClass::Vertex { binding_index: 0 })];
+        let new_slab = mesh_allocator.key_to_slab
+            [&MeshAllocationKey::new(mesh_id, ElementClass::Vertex { binding_index: 0 })];
         assert_ne!(
             new_slab, original_slab,
             "the wider vertex should have landed in a slab with a different layout"
