@@ -506,8 +506,7 @@ type WithAnyPrepass = Or<(
     With<DeferredPrepass>,
 )>;
 
-/// Views whose indirect parameters are rebuilt between their own passes, which resets batch sets
-/// for every view of a phase.
+/// Views that rebuild their indirect parameters between their own passes.
 type NeedsPerViewIndirectBuilds = Or<(WithAnyPrepass, With<OcclusionCulling>, With<ShadowView>)>;
 
 impl Plugin for GpuMeshPreprocessPlugin {
@@ -1363,12 +1362,10 @@ pub(crate) fn run_build_indirect_parameters(
     );
 }
 
-/// Builds the main-pass indirect parameters of every camera view in one compute pass, before
-/// any camera renders.
+/// Builds the main-pass indirect parameters of every camera view in one compute pass.
 ///
-/// Resetting batch sets touches every view of a phase, so this only runs when no view needs its
-/// indirect parameters rebuilt between its own passes (prepasses, occlusion culling, shadow
-/// views). Otherwise [`main_build_indirect_parameters`] builds them per camera.
+/// Runs only when no view matches `NeedsPerViewIndirectBuilds`; otherwise
+/// [`main_build_indirect_parameters`] builds them per camera.
 pub fn main_build_indirect_parameters_for_all_views(
     views: Query<
         &ExtractedView,

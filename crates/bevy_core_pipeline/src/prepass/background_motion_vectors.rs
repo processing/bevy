@@ -7,10 +7,8 @@
 //! This is a general solution that works for any background: skyboxes, atmospheric sky,
 //! solid color backgrounds, etc.
 //!
-//! When several cameras render into one main texture, a camera's background is what the cameras
-//! before it drew, unless it clears the texture. Only the first camera with a motion vector
-//! prepass on the texture, and cameras whose clear color isn't `ClearColorConfig::None`, write
-//! background motion vectors.
+//! On a shared main texture, only the first camera with a motion vector prepass and cameras that
+//! clear write background motion vectors.
 
 use bevy_app::{App, Plugin};
 use bevy_asset::{embedded_asset, load_embedded_asset, AssetServer, Handle};

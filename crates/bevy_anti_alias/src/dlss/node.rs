@@ -41,7 +41,7 @@ pub fn dlss_super_resolution(
         main_texture_depth,
     ) = view.into_inner();
 
-    // When other views drew into the main texture too, their depth is in `MainTextureDepth`.
+    // `MainTextureDepth` holds the depth of every view on a shared main texture.
     let depth_texture = main_texture_depth
         .map(|depth| &depth.0)
         .or(prepass_textures.depth.as_ref());

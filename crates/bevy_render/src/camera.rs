@@ -483,18 +483,13 @@ pub fn camera_system(
 #[require(RenderVisibleEntities, ViewDisplayTarget)]
 pub struct ExtractedCamera {
     pub target: Option<NormalizedRenderTarget>,
-    /// The size of [`ExtractedCamera::main_texture_viewport`], or of the whole main texture when there
-    /// is no viewport.
+    /// The size of [`ExtractedCamera::main_texture_viewport`], or of the whole main texture.
     pub main_texture_viewport_size: Option<UVec2>,
-    /// The size of the camera's main texture. This is the size of the render target, unless the
-    /// camera's [`CameraMainTexture`] points at a [`MainTexture`] whose
-    /// [`MainTexture::size`](bevy_camera::MainTexture::size) gives a different one.
+    /// The size of the camera's main texture.
     pub main_texture_size: Option<UVec2>,
     /// The camera's viewport within its main texture.
     pub main_texture_viewport: Option<Viewport>,
-    /// The camera's viewport within its render target. It differs from
-    /// [`ExtractedCamera::main_texture_viewport`] when the main texture and the render target have
-    /// different sizes.
+    /// The camera's viewport within its render target.
     pub target_viewport: Option<Viewport>,
     pub schedule: InternedScheduleLabel,
     pub order: isize,
@@ -516,10 +511,9 @@ pub struct ExtractedCamera {
     /// target. Those exceptions don't apply when the render target is shared by
     /// multiple cameras.
     ///
-    /// A camera with a [`CameraMainTexture`] follows these rules only when
-    /// [`MainTexture::format`](bevy_camera::MainTexture::format) is `None` and the camera has the
-    /// lowest order on the texture. Otherwise it runs the tonemapping pass when the texture has an
-    /// HDR format, and tonemaps in its material shaders when it doesn't.
+    /// A camera with a [`CameraMainTexture`] that doesn't decide the
+    /// [`MainTexture::format`](bevy_camera::MainTexture::format) tonemaps in shader exactly when
+    /// the format isn't HDR.
     pub tonemap_in_shader: bool,
 }
 
@@ -532,8 +526,7 @@ pub struct ExtractedPostProcessCamera;
 pub struct ExtractedCameraMainTexture {
     /// The render world entity of the [`MainTexture`].
     pub entity: Entity,
-    /// How the texture is sampled when it is written to the render target. This is
-    /// [`FilterMode::Nearest`] when the texture and the render target have the same size.
+    /// How the texture is sampled when written to the render target; `Nearest` when unscaled.
     pub filter: FilterMode,
 }
 
@@ -625,8 +618,7 @@ pub fn extract_cameras(
         }
     }
 
-    // The main texture a camera picks from its own settings, used when there is no
-    // `MainTexture::format`.
+    // The format a camera picks for itself, used without a `MainTexture::format`.
     let derived_main_texture =
         |render_target: &RenderTarget,
          hdr: bool,
@@ -817,8 +809,7 @@ pub fn extract_cameras(
                 continue;
             }
 
-            // Every camera adapts to an explicit format. Without one, every camera but the
-            // deciding one adapts.
+            // Without an explicit format, every camera but the deciding one adapts.
             let adapts_format = explicit_format.is_some()
                 || deciding.is_some_and(|deciding| deciding.camera != main_entity);
             let resolved = match (explicit_format, deciding) {
@@ -1066,12 +1057,8 @@ pub fn extract_cameras(
     }
 }
 
-/// Gives each active camera that renders into a [`MainTexture`] before the last camera with a
-/// [`TemporalJitter`] on it a [`TemporalJitter`] of its own, if it has none, and that last
-/// camera's [`MipBias`], if it has none. The temporal effect sets the jitter offset.
-///
-/// A temporal effect resolves everything in the main texture, including what earlier cameras drew
-/// into it, so those cameras have to be jittered the same way.
+/// Gives each active camera that renders into a [`MainTexture`] before its last jittered camera
+/// a [`TemporalJitter`] and that camera's [`MipBias`], unless it has its own.
 pub fn extract_main_texture_jitter(
     mut commands: Commands,
     cameras: Extract<
@@ -1171,10 +1158,6 @@ struct ResolvedMainTexture {
 }
 
 /// Resolves a camera's main texture settings.
-///
-/// With an explicit format, the camera runs the tonemapping pass if the format is an HDR format,
-/// and tonemaps in its material shaders otherwise. Without one, the format is picked from where
-/// the camera tonemaps.
 fn resolve_main_texture(
     explicit_format: Option<TextureFormat>,
     hdr: bool,
@@ -1230,8 +1213,7 @@ fn main_texture_format(
     }
 }
 
-/// A camera that renders into a [`MainTexture`], used to pick the camera that decides the
-/// texture's size and format.
+/// A camera on a [`MainTexture`], a candidate for deciding its size and format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MainTextureCamera {
     /// The main world entity of the camera.
@@ -1246,9 +1228,7 @@ pub struct MainTextureCamera {
     resolved: ResolvedMainTexture,
 }
 
-/// For each [`MainTexture`], finds the camera with the lowest order, with the entity breaking a
-/// tie. That camera decides the size of the texture and, when [`MainTexture::format`] is `None`,
-/// its format.
+/// Finds the camera that decides each [`MainTexture`]: the lowest order, ties broken by entity.
 fn deciding_cameras(
     cameras: impl IntoIterator<Item = MainTextureCamera>,
     deciding: &mut EntityHashMap<MainTextureCamera>,
@@ -1342,9 +1322,7 @@ pub fn sort_cameras(
 ///
 /// Useful for temporal rendering techniques.
 ///
-/// A temporal effect resolves everything in the camera's main texture. When the camera has a
-/// [`CameraMainTexture`] and is the last camera with a `TemporalJitter` on that [`MainTexture`],
-/// the cameras that render into the texture before it are jittered the same way.
+/// On a shared [`MainTexture`], cameras before the last jittered one are jittered with it.
 #[derive(Component, Clone, Default, Reflect)]
 #[reflect(Default, Component, Clone)]
 pub struct TemporalJitter {

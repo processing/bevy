@@ -22,7 +22,7 @@ impl Plugin for PostProcessCameraPlugin {
         .register_required_components_with::<PostProcessCamera, DebandDither>(|| {
             DebandDither::Enabled
         })
-        // The camera draws nothing, so it has no edges to anti-alias.
+        // It draws nothing to anti-alias.
         .register_required_components_with::<PostProcessCamera, Msaa>(|| Msaa::Off);
 
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {

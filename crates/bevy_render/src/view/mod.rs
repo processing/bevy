@@ -143,8 +143,7 @@ pub fn texture_format_to_code(format: TextureFormat) -> Option<u8> {
     })
 }
 
-/// Whether a format stores values above 1.0 instead of clamping them. A main texture with such a
-/// format is an HDR main texture.
+/// Whether a format stores values above 1.0 instead of clamping them.
 #[inline]
 pub fn texture_format_is_hdr(format: TextureFormat) -> bool {
     matches!(
@@ -192,9 +191,8 @@ pub enum MainTextureFormatError {
     },
 }
 
-/// Checks that a camera can render into a [`MainTexture`](bevy_camera::MainTexture) with the
-/// given format. `samples` is the sample count of the camera's [`Msaa`] setting, and `features`
-/// is what the device supports for the format.
+/// Checks that a camera with `samples` MSAA samples can render into a
+/// [`MainTexture`](bevy_camera::MainTexture) of `format`.
 pub fn validate_main_texture_format(
     format: TextureFormat,
     samples: u32,
@@ -1487,8 +1485,7 @@ pub enum MainTextureKey {
     Explicit(Entity),
 }
 
-/// The [`MainTextureKey`] of the main texture a camera view renders into. Views with equal keys
-/// render into the same texture.
+/// The [`MainTextureKey`] of the main texture a camera view renders into.
 pub fn main_texture_key(
     camera: &ExtractedCamera,
     view: &ExtractedView,
@@ -1517,8 +1514,7 @@ pub fn texture_format_features(
     }
 }
 
-/// The textures of a [`MainTexture`](bevy_camera::MainTexture). They stay on its render world
-/// entity so the texture keeps its contents between frames.
+/// The textures of a [`MainTexture`](bevy_camera::MainTexture), kept between frames.
 #[derive(Component, Clone)]
 pub struct MainTextureAllocation {
     descriptor: TextureDescriptor<'static>,

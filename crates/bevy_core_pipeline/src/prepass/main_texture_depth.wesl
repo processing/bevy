@@ -5,8 +5,7 @@ import package::fullscreen_vertex_shader::FullscreenVertexOutput;
 @else
 @group(0) @binding(0) var depth: texture_depth_2d;
 
-/// Writes the view's prepass depth wherever it isn't 0, the reversed-Z clear value, so the view
-/// covers what earlier views on the main texture drew.
+/// Writes the prepass depth except the reversed-Z clear value 0.
 @fragment
 fn fragment(
     @if(MULTISAMPLED)

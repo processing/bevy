@@ -211,12 +211,8 @@ impl Plugin for DlssPlugin {
 
 /// Camera component to enable DLSS.
 ///
-/// DLSS upscales everything in the camera's main texture. When other cameras render into the
-/// same [`MainTexture`](bevy_camera::MainTexture) before this one, they render at the same
-/// [`MainPassResolutionOverride`](bevy_camera::MainPassResolutionOverride), are jittered the same
-/// way, and need `Msaa::Off`. Super resolution also reads their depth and motion vectors, and
-/// works the same on a [`PostProcessCamera`](bevy_camera::PostProcessCamera). Ray reconstruction
-/// reads its guides from the camera's own Solari lighting, so it does nothing on a
+/// Cameras that render into the same [`MainTexture`](bevy_camera::MainTexture) before this one
+/// are upscaled and jittered with it, and need `Msaa::Off`. Ray reconstruction does nothing on a
 /// [`PostProcessCamera`](bevy_camera::PostProcessCamera).
 #[derive(Component, Reflect, Clone)]
 #[reflect(Component)]

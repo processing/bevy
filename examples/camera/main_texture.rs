@@ -1,13 +1,7 @@
 //! Renders several cameras into one [`MainTexture`] and post-processes the result once.
 //!
-//! Every camera renders into a main texture before its output is written to its render target.
-//! Cameras usually get that texture chosen for them. Here three cameras point at the same
-//! [`MainTexture`] entity instead:
-//!
-//! - The world camera draws the scene, and the overlay camera draws a glowing sphere over it.
-//!   They don't tonemap and they don't write to the window.
-//! - A [`PostProcessCamera`] draws nothing. It runs bloom and tonemapping over what the other
-//!   two left in the texture, and writes the result to the window.
+//! A world camera and an overlay camera draw into a shared texture without tonemapping, and a
+//! [`PostProcessCamera`] runs bloom and tonemapping over it and writes to the window.
 
 use bevy::{
     camera::{visibility::RenderLayers, CameraMainTexture, CameraOutputMode, MainTexture},

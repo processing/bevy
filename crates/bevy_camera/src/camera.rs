@@ -523,12 +523,8 @@ impl Camera {
         self.computed.target_info.as_ref().map(|t| t.physical_size)
     }
 
-    /// The physical size of this camera's main texture.
-    ///
-    /// This is the size of the [`RenderTarget`], unless the camera's [`CameraMainTexture`] points
-    /// at a [`MainTexture`] whose [`MainTexture::size`] gives a different one.
-    /// [`Camera::main_texture_viewport_size`] is the size of the part of the main texture that
-    /// [`Camera::viewport`] covers.
+    /// The physical size of this camera's main texture, which is the [`RenderTarget`] size unless
+    /// a [`MainTexture::size`] gives another.
     #[inline]
     pub fn main_texture_size(&self) -> Option<UVec2> {
         let target_size = self.physical_target_size()?;
@@ -1132,61 +1128,46 @@ impl CameraMainTextureUsages {
     }
 }
 
-/// A main texture that cameras render into before their output is written to a [`RenderTarget`].
+/// A texture that cameras render into before their output is written to a [`RenderTarget`].
 ///
-/// Cameras normally get a main texture chosen for them, and cameras on the same render target
-/// share one when they have the same texture format and `Msaa`. Spawning this component on its own entity and
-/// pointing cameras at it with [`CameraMainTexture`] makes that choice explicit. Every camera
-/// that points at the entity renders into the same texture, and the texture keeps its contents
-/// between frames.
-///
-/// The active camera with the lowest [`Camera::order`] decides the size of the texture, and its
-/// format when [`MainTexture::format`] is `None`. Another camera whose render target would give
-/// the texture a different size is not rendered. Cameras on the texture can have different
-/// `Msaa` settings.
+/// Cameras pointed at this entity with [`CameraMainTexture`] share the texture, which keeps its
+/// contents between frames. The active camera with the lowest [`Camera::order`] decides its size,
+/// and its format when [`MainTexture::format`] is `None`. A camera whose render target would give
+/// a different size is not rendered.
 #[derive(Component, Default, Clone, Copy, Debug, PartialEq, Reflect)]
 #[reflect(Component, Default, Clone, Debug, PartialEq)]
 pub struct MainTexture {
     /// The size of the texture.
     pub size: MainTextureSize,
-    /// The format of the texture.
-    ///
-    /// `None` uses the format the camera with the lowest [`Camera::order`] picks for itself from
-    /// its render target, [`Hdr`](crate::Hdr), tonemapping settings and compositing space.
+    /// The format of the texture, or `None` for the one the deciding camera picks for itself.
     pub format: Option<TextureFormat>,
-    /// The space the cameras composite in.
-    ///
-    /// `None` uses the [`CompositingSpace`] of each camera.
+    /// The space the cameras composite in, or `None` for each camera's [`CompositingSpace`].
     pub compositing_space: Option<CompositingSpace>,
-    /// How the texture is sampled when it is scaled to fit the [`RenderTarget`]. It has no
-    /// effect when the texture and the render target have the same size.
+    /// How the texture is sampled when it is scaled to fit the [`RenderTarget`].
     pub filter: MainTextureFilter,
 }
 
 /// The size of a [`MainTexture`].
 ///
-/// When the size differs from the size of the [`RenderTarget`], the camera renders at the size
-/// of the texture and its output is scaled to fit the render target. A [`Viewport`] is given in
-/// render target pixels, and the camera renders into the matching region of the texture.
+/// The output is scaled to fit the [`RenderTarget`], and a [`Viewport`] stays in render target
+/// pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Reflect)]
 #[reflect(Default, Clone, Debug, PartialEq)]
 pub enum MainTextureSize {
     /// The physical size of the camera's [`RenderTarget`].
     #[default]
     Target,
-    /// The physical size of the camera's [`RenderTarget`] multiplied by a factor. `0.5` renders
-    /// at half the width and half the height.
+    /// The physical size of the camera's [`RenderTarget`] multiplied by a factor.
     Scale(f32),
     /// A size in physical pixels.
     Fixed(UVec2),
 }
 
 impl MainTextureSize {
-    /// The size of the texture for a render target of the given physical size.
-    /// `max_dimension` is the largest width or height the device supports.
+    /// The texture size for a render target of `target_size`.
     ///
-    /// A [`MainTextureSize::Scale`] that would exceed `max_dimension` is reduced to fit, keeping
-    /// its aspect ratio.
+    /// A [`MainTextureSize::Scale`] beyond `max_dimension` is reduced to fit, keeping its aspect
+    /// ratio.
     pub fn resolve(
         self,
         target_size: UVec2,

@@ -4,9 +4,8 @@
 //! settings match. A camera with [`ClearColorConfig::None`] draws on top of
 //! what the previous camera rendered. Any other clear color clears the whole
 //! texture, even when the camera has a viewport. The cameras from one clear
-//! up to the next form a stack. Cameras that point at the same
-//! [`MainTexture`](bevy_camera::MainTexture) share it explicitly, and all of
-//! them form one stack.
+//! up to the next form a stack. Cameras on the same
+//! [`MainTexture`](bevy_camera::MainTexture) form one stack.
 //!
 //! Later passes need to know how the main texture is encoded, so every camera
 //! in a stack must use the same compositing space. This module picks that
@@ -163,8 +162,7 @@ struct SpaceInput {
     clears: bool,
     is_camera_2d: bool,
     /// Whether the main texture format stores signed values, see
-    /// [`stores_signed_values`]. Every view in a group renders into the same
-    /// main texture, so this is the same for the whole group.
+    /// [`stores_signed_values`]. Same for every view in a group.
     signed_storage: bool,
 }
 
@@ -195,10 +193,8 @@ enum CompositingSpaceResolutionError {
 /// and each stack in a group gets one space from [`resolve_members`].
 ///
 /// The cameras on an explicit [`MainTexture`](bevy_camera::MainTexture) form
-/// one stack whether or not they clear.
-///
-/// `sorted_index` must be unique within a group. It is, because it is the
-/// camera's position in the global sorted camera order.
+/// one stack whether or not they clear. `sorted_index` must be unique within a
+/// group.
 fn resolve_spaces(
     views: impl IntoIterator<Item = (MainTextureKey, SpaceInput)>,
 ) -> (

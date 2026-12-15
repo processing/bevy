@@ -140,8 +140,7 @@ fn prepare_main_texture_depth_pipelines(
     }
 }
 
-/// Writes the depth the view's prepass left in [`ViewPrepassTextures::depth`] into its
-/// [`MainTextureDepth`], wherever the view drew something.
+/// Writes the view's prepass depth into its [`MainTextureDepth`] wherever the view drew.
 pub fn write_main_texture_depth(
     view: ViewQuery<(
         &ExtractedCamera,

@@ -256,7 +256,7 @@ pub struct ViewClusterBindings {
     n_indices: usize,
     n_offsets: usize,
     buffers: ViewClusterBuffers,
-    /// The cluster and index counts the GPU buffers were last uploaded with, empty, if they were.
+    /// The cluster and index counts of the last upload, if it was empty.
     pub(crate) uploaded_empty: Option<(usize, usize)>,
 }
 

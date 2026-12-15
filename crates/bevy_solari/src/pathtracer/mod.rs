@@ -109,8 +109,8 @@ fn disable_atmosphere_env_map_filtering(
     }
 }
 
-/// Adds `STORAGE_BINDING` to the main texture. The pathtracer writes into it as an `Rgba16Float` storage
-/// texture.
+/// Adds `STORAGE_BINDING` to the main texture, which the pathtracer writes as an `Rgba16Float`
+/// storage texture.
 fn request_main_texture_usages(
     mut views: Query<(&mut CameraMainTextureUsages, &ExtractedView), With<Pathtracer>>,
 ) {

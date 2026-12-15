@@ -22,7 +22,7 @@ pub fn extract_dlss<F: DlssFeature>(
         let mut entity_commands = commands
             .get_entity(entity)
             .expect("Camera entity wasn't synced.");
-        // A camera without a projection, such as a `PostProcessCamera`, draws nothing itself.
+        // A `PostProcessCamera` has no projection.
         if dlss.is_some()
             && camera.is_active
             && camera_projection.is_none_or(Projection::is_perspective)

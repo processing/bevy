@@ -18,14 +18,10 @@ use wgpu_types::{LoadOp, TextureUsages};
 )]
 pub struct Camera2d;
 
-/// A camera that draws nothing itself. It runs post-processing, such as bloom and tonemapping,
-/// over its main texture and writes the result to its render target. It never clears its main
-/// texture.
+/// A camera that draws nothing and post-processes its main texture into its render target.
 ///
-/// To post-process what other cameras drew, give it their [`MainTexture`](crate::MainTexture)
-/// through [`CameraMainTexture`](crate::CameraMainTexture) and a higher [`Camera::order`] than
-/// theirs. With `TemporalAntiAliasing` on this camera, the cameras before it on the texture are
-/// jittered the same way, and TAA reads the depth and motion vectors they write.
+/// Point it at other cameras' [`MainTexture`](crate::MainTexture) with
+/// [`CameraMainTexture`](crate::CameraMainTexture) and give it a higher [`Camera::order`].
 #[derive(Component, Default, Reflect, Clone)]
 #[reflect(Component, Default, Clone)]
 #[require(Camera, RenderLayers::none())]
@@ -113,10 +109,8 @@ pub struct Hdr;
 /// and custom materials that don't tonemap themselves, and effects that read the main
 /// texture before tonemapping get values that aren't tonemapped yet. Depth of field and
 /// motion blur require this component. Cameras that share a render target ignore it.
-/// So does a camera with a [`CameraMainTexture`](crate::CameraMainTexture), unless the
-/// [`MainTexture::format`](crate::MainTexture::format) is `None` and the camera has the lowest
-/// [`Camera::order`] on the texture. Such a camera runs the tonemapping pass when the texture has
-/// an HDR format, and tonemaps in its material shaders otherwise.
+/// So does a camera with a [`CameraMainTexture`](crate::CameraMainTexture), unless it decides
+/// the [`MainTexture::format`](crate::MainTexture::format).
 #[derive(Component, Default, Copy, Clone, Reflect, PartialEq, Eq, Hash, Debug)]
 #[reflect(Component, Default, PartialEq, Hash, Debug)]
 pub struct TonemappingPass;

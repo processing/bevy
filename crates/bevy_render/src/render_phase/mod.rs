@@ -125,8 +125,7 @@ where
     /// have one entity in it.
     pub multidrawable_meshes: IndexMap<BPI::BatchSetKey, RenderMultidrawableBatchSet<BPI>>,
 
-    /// GPU buffers of batch sets that emptied, kept for the next batch set this phase makes so
-    /// that an entity moving between batch sets doesn't allocate new buffers.
+    /// GPU buffers of emptied batch sets, reused by the next batch set this phase makes.
     spare_gpu_buffers: Vec<RenderMultidrawableBatchSetGpuBuffers>,
 
     /// The bins corresponding to batchable items that aren't multidrawable.

@@ -120,9 +120,8 @@ pub fn prepare_dlss<F: DlssFeature>(
 #[derive(Component)]
 pub struct SharedDlssRenderResolution;
 
-/// Gives each view that renders into a DLSS view's main texture before it that view's
-/// [`MainPassResolutionOverride`], jitter offset and mip bias, since DLSS upscales everything in
-/// the texture. Removes the override again once the view no longer renders before a DLSS view.
+/// Gives views rendering into a DLSS view's main texture before it the DLSS view's
+/// [`MainPassResolutionOverride`], jitter offset and mip bias.
 pub fn share_dlss_render_resolution(
     mut commands: Commands,
     mut views: Query<(
@@ -196,8 +195,7 @@ pub fn share_dlss_render_resolution(
             continue;
         }
         let key = main_texture_key(camera, view, *msaa, main_texture);
-        // Follow the last DLSS view on the texture, which is also the one whose jitter this view
-        // inherits.
+        // The last DLSS view on the texture, whose jitter this view inherits.
         let dlss_view = dlss_views
             .iter()
             .filter(|(dlss_key, dlss_view)| {

@@ -133,8 +133,7 @@ pub struct BlitPipelineKey {
     /// Color space of the source texture. When `Some(Srgb)` or `Some(Oklab)`, the blit converts
     /// to linear RGB before writing to the output target.
     pub source_space: Option<CompositingSpace>,
-    /// How the source texture is sampled. Bind groups for a [`FilterMode::Linear`] pipeline come
-    /// from [`BlitPipeline::create_bind_group_with_filter`].
+    /// How the source texture is sampled; see [`BlitPipeline::create_bind_group_with_filter`].
     pub filter: FilterMode,
 }
 

@@ -242,12 +242,9 @@ enum ViewEncoderSlot {
 
 wgpu_wrapper!(struct WgpuViewEncoderSlot(ViewEncoderSlot));
 
-/// The command encoder the systems of a view's render schedule record into one after another, so
-/// a view submits one command buffer instead of one per system.
+/// The command encoder a view's render systems share, so a view submits one command buffer.
 ///
-/// The camera driver inserts it around each view's schedule and takes the encoder afterwards. A
-/// [`RenderContext`] borrows the encoder the first time its system records and returns it when
-/// the system finishes; a system running alongside the borrower records into its own encoder.
+/// A system running alongside the one holding it records into its own encoder.
 #[derive(Resource)]
 pub struct ViewCommandEncoder(Mutex<WgpuViewEncoderSlot>);
 

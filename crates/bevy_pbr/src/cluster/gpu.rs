@@ -859,8 +859,7 @@ fn cluster_on_gpu(
         return;
     };
 
-    // The CPU uploads zeroed cluster offsets and counts every frame, which is already the
-    // correct result when nothing is clustered.
+    // The zeroed offsets and counts the CPU uploads are already correct when nothing is clustered.
     if !view_gpu_clustering_buffers.has_clusterable_objects() {
         return;
     }

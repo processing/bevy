@@ -545,8 +545,7 @@ pub fn extract_core_3d_camera_phases(
     transparent_3d_phases.retain(|view_entity, _| live_entities.contains(view_entity));
 }
 
-/// The prepasses a camera with [`TemporalJitter`] needs from the cameras that render into its
-/// main texture before it.
+/// The prepasses a [`TemporalJitter`] camera needs from earlier cameras on its main texture.
 pub struct TemporalPrepasses {
     /// The camera's [`Camera::order`], and its main world entity to break ties.
     order: (isize, Entity),
@@ -610,8 +609,7 @@ pub fn extract_camera_prepass_phase(
 ) {
     live_entities.clear();
 
-    // A post-process camera runs no prepass. Its `DepthPrepass` and `MotionVectorPrepass` say
-    // which textures it reads from the cameras before it.
+    // A post-process camera runs no prepass; its prepass markers say which textures it reads.
     for (render_entity, camera, depth_prepass, motion_vector_prepass) in &post_process_cameras {
         let mut camera_commands = commands
             .get_entity(render_entity)
@@ -628,9 +626,7 @@ pub fn extract_camera_prepass_phase(
         }
     }
 
-    // A camera with `TemporalJitter` reads the depth and motion vectors of everything drawn into
-    // its main texture, so the cameras that draw into the texture before it run the prepasses it
-    // has.
+    // Cameras drawing into a jittered camera's main texture before it run the prepasses it has.
     temporal_prepasses.clear();
     for (main_entity, camera, main_texture, depth_prepass, motion_vector_prepass) in
         &temporal_cameras
@@ -760,8 +756,7 @@ pub fn extract_camera_prepass_phase(
     alpha_mask_3d_deferred_phases.retain(|view_entity, _| live_entities.contains(view_entity));
 }
 
-/// The depth textures of a [`MainTexture`](bevy_camera::MainTexture), one for each sample count
-/// its cameras use. They stay on its render world entity so depth is kept between updates.
+/// The depth textures of a [`MainTexture`](bevy_camera::MainTexture), one per sample count.
 #[derive(Component, Default)]
 pub struct MainTextureDepthTextures(HashMap<u32, (TextureDescriptor<'static>, CachedTexture)>);
 
@@ -973,13 +968,12 @@ pub fn prepare_prepass_textures(
     let mut deferred_textures1: HashMap<_, _> = <HashMap<_, _>>::default();
     let mut deferred_textures2: HashMap<_, _> = <HashMap<_, _>>::default();
     let mut deferred_lighting_id_textures = <HashMap<_, _>>::default();
-    // Shared by every view on a main texture, so only the first view to write clears it.
+    // Shared by every view on a main texture; only the first view to write clears it.
     let mut motion_vectors_attachments = <HashMap<_, _>>::default();
     let mut main_texture_depths = <HashMap<_, _>>::default();
 
-    // When more than one view renders into a main texture and one of them is jittered with a
-    // depth prepass, the views with a depth prepass write their depth into a shared
-    // `MainTextureDepth`, where the last one drawn wins.
+    // When a view on a shared main texture is jittered with a depth prepass, every view there
+    // with a depth prepass writes into one `MainTextureDepth`.
     let mut views_per_texture = <HashMap<_, (usize, bool)>>::default();
     let views = views_3d
         .iter()

@@ -116,10 +116,8 @@ impl Plugin for TemporalAntiAliasPlugin {
 /// 1. Write particle motion vectors to the motion vectors prepass texture
 /// 2. Render particles after TAA
 ///
-/// TAA resolves everything in the camera's main texture. When other cameras render into the same
-/// [`MainTexture`](bevy_camera::MainTexture) before this one, they are jittered the same way and
-/// write their depth and motion vectors for it, and need [`Msaa::Off`] too. This works the same
-/// on a [`PostProcessCamera`](bevy_camera::PostProcessCamera).
+/// Cameras that render into the same [`MainTexture`](bevy_camera::MainTexture) before this one
+/// are jittered with it and need [`Msaa::Off`].
 #[derive(Component, Reflect, Clone)]
 #[reflect(Component, Default, Clone)]
 #[require(TemporalJitter, MipBias, DepthPrepass, MotionVectorPrepass)]
@@ -177,7 +175,7 @@ pub fn temporal_anti_alias(
     let Some(pipelines) = pipelines else {
         return;
     };
-    // When other views drew into the main texture too, their depth is in `MainTextureDepth`.
+    // `MainTextureDepth` holds the depth of every view on a shared main texture.
     let depth_texture = main_texture_depth
         .map(|depth| &depth.0)
         .or(prepass_textures.depth.as_ref());
@@ -398,8 +396,7 @@ fn prepare_taa_jitter(
         ),
     >,
 ) {
-    // The views that render into a TAA view's main texture before it get a `TemporalJitter`
-    // during extraction. They use the TAA view's offset.
+    // Views rendering into a TAA view's main texture before it take its jitter offset.
     let taa_textures: HashSet<_> = taa_views
         .iter()
         .map(|(camera, view, msaa, main_texture)| {

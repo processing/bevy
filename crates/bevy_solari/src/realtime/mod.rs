@@ -314,8 +314,8 @@ fn disable_atmosphere_env_map_filtering(
     }
 }
 
-/// Adds `STORAGE_BINDING` to the main texture. Solari lighting writes into it as an `Rgba16Float` storage
-/// texture.
+/// Adds `STORAGE_BINDING` to the main texture, which Solari lighting writes as an `Rgba16Float`
+/// storage texture.
 fn request_main_texture_usages(
     mut views: Query<(&mut CameraMainTextureUsages, &ExtractedView), With<SolariLighting>>,
 ) {
