@@ -272,13 +272,10 @@ pub fn camera_driver(
 
             world.insert_resource(ViewCommandEncoder::default());
             world.run_schedule(schedule);
-            if let Some(encoder) = world
-                .remove_resource::<ViewCommandEncoder>()
-                .and_then(|view| view.take())
-            {
+            if let Some(view) = world.remove_resource::<ViewCommandEncoder>() {
                 world
                     .resource_mut::<PendingCommandBuffers>()
-                    .push_encoder(encoder, "view");
+                    .append_view(view);
             }
 
             if world.resource::<PendingCommandBuffers>().len() >= CAMERA_SUBMIT_THRESHOLD {

@@ -61,6 +61,22 @@ impl PendingCommandBuffers {
         self.0.commands.append(commands);
     }
 
+    /// Appends what a view recorded, in the order it was recorded.
+    pub fn append_view(&mut self, view: ViewCommandEncoder) {
+        let Ok(state) = view.0.into_inner() else {
+            return;
+        };
+        let mut state = state.into_inner();
+        if let ViewEncoderSlot::Available(encoder) = state.slot {
+            state.recorded.push(PendingCommandBuffer::Encoder {
+                encoder,
+                #[cfg(feature = "trace")]
+                name: "view".into(),
+            });
+        }
+        self.0.commands.append(&mut state.recorded);
+    }
+
     pub fn push_encoder(&mut self, encoder: CommandEncoder, name: impl Into<Cow<'static, str>>) {
         #[cfg(not(feature = "trace"))]
         let _ = name;
@@ -240,34 +256,34 @@ enum ViewEncoderSlot {
     Held,
 }
 
-wgpu_wrapper!(struct WgpuViewEncoderSlot(ViewEncoderSlot));
+struct ViewEncoderState {
+    slot: ViewEncoderSlot,
+    recorded: Vec<PendingCommandBuffer>,
+}
+
+wgpu_wrapper!(struct WgpuViewEncoderState(ViewEncoderState));
 
 /// The command encoder a view's render systems share, so a view submits one command buffer.
 ///
-/// A system running alongside the one holding it records into its own encoder.
+/// A system running alongside the one holding it records into its own encoder, sequenced after
+/// what the view recorded before that system finished.
 #[derive(Resource)]
-pub struct ViewCommandEncoder(Mutex<WgpuViewEncoderSlot>);
+pub struct ViewCommandEncoder(Mutex<WgpuViewEncoderState>);
 
 impl Default for ViewCommandEncoder {
     fn default() -> Self {
-        Self(Mutex::new(WgpuViewEncoderSlot::new(ViewEncoderSlot::Empty)))
+        Self(Mutex::new(WgpuViewEncoderState::new(ViewEncoderState {
+            slot: ViewEncoderSlot::Empty,
+            recorded: Vec::new(),
+        })))
     }
 }
 
 impl ViewCommandEncoder {
-    /// Takes the encoder the view's systems recorded into, if any did.
-    pub fn take(&self) -> Option<CommandEncoder> {
-        let mut slot = self.0.lock().ok()?;
-        match core::mem::replace(&mut **slot, ViewEncoderSlot::Empty) {
-            ViewEncoderSlot::Available(encoder) => Some(encoder),
-            ViewEncoderSlot::Empty | ViewEncoderSlot::Held => None,
-        }
-    }
-
     /// The view's encoder for a system to record into, or `None` while another system has it.
     fn borrow(&self, render_device: &RenderDevice) -> Option<CommandEncoder> {
-        let mut slot = self.0.lock().ok()?;
-        match core::mem::replace(&mut **slot, ViewEncoderSlot::Held) {
+        let mut state = self.0.lock().ok()?;
+        match core::mem::replace(&mut state.slot, ViewEncoderSlot::Held) {
             ViewEncoderSlot::Available(encoder) => Some(encoder),
             ViewEncoderSlot::Empty => Some(render_device.create_command_encoder(
                 &wgpu::CommandEncoderDescriptor {
@@ -279,12 +295,31 @@ impl ViewCommandEncoder {
     }
 
     fn give_back(&self, encoder: Option<CommandEncoder>) {
-        if let Ok(mut slot) = self.0.lock() {
-            **slot = match encoder {
+        if let Ok(mut state) = self.0.lock() {
+            state.slot = match encoder {
                 Some(encoder) => ViewEncoderSlot::Available(encoder),
                 None => ViewEncoderSlot::Empty,
             };
         }
+    }
+
+    /// Records `commands` after everything the view has recorded so far.
+    fn sequence(&self, commands: &mut Vec<PendingCommandBuffer>) {
+        let Ok(mut state) = self.0.lock() else {
+            return;
+        };
+        let state = &mut **state;
+        if matches!(state.slot, ViewEncoderSlot::Available(_))
+            && let ViewEncoderSlot::Available(encoder) =
+                core::mem::replace(&mut state.slot, ViewEncoderSlot::Empty)
+        {
+            state.recorded.push(PendingCommandBuffer::Encoder {
+                encoder,
+                #[cfg(feature = "trace")]
+                name: "view".into(),
+            });
+        }
+        state.recorded.append(commands);
     }
 }
 
@@ -303,11 +338,16 @@ pub struct RenderContext<'w, 's> {
 impl Drop for RenderContext<'_, '_> {
     fn drop(&mut self) {
         let state = &mut *self.state.0;
+        let Some(view_encoder) = self.view_encoder.as_ref() else {
+            return;
+        };
         if state.from_view {
             state.from_view = false;
-            if let Some(view_encoder) = self.view_encoder.as_ref() {
-                view_encoder.give_back(state.command_encoder.take());
-            }
+            view_encoder.give_back(state.command_encoder.take());
+        }
+        state.flush_encoder();
+        if !state.commands.is_empty() {
+            view_encoder.sequence(&mut state.commands);
         }
     }
 }
