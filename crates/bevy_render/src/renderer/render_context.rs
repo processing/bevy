@@ -341,6 +341,9 @@ impl Drop for RenderContext<'_, '_> {
         let Some(view_encoder) = self.view_encoder.as_ref() else {
             return;
         };
+        if !state.commands.is_empty() {
+            view_encoder.sequence(&mut state.commands);
+        }
         if state.from_view {
             state.from_view = false;
             view_encoder.give_back(state.command_encoder.take());
