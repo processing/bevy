@@ -177,14 +177,15 @@ fn run_displacement(
             continue;
         };
 
-        let Some(pos_binding) =
-            gpu_mesh.layout.0.binding_index_for_attribute(Mesh::ATTRIBUTE_POSITION)
+        let Some(pos_binding) = gpu_mesh
+            .layout
+            .0
+            .binding_index_for_attribute(Mesh::ATTRIBUTE_POSITION)
         else {
             continue;
         };
 
-        let Some(pos_slice) = mesh_allocator.mesh_vertex_slice(&mesh_id, pos_binding as u8)
-        else {
+        let Some(pos_slice) = mesh_allocator.mesh_vertex_slice(&mesh_id, pos_binding as u8) else {
             continue;
         };
 
@@ -201,10 +202,7 @@ fn run_displacement(
         let bind_group = render_context.render_device().create_bind_group(
             None,
             &pipeline_cache.get_bind_group_layout(&pipeline.layout),
-            &BindGroupEntries::sequential((
-                &uniforms,
-                pos_slice.buffer.as_entire_buffer_binding(),
-            )),
+            &BindGroupEntries::sequential((&uniforms, pos_slice.buffer.as_entire_buffer_binding())),
         );
 
         let workgroup_count = gpu_mesh.vertex_count.div_ceil(64);

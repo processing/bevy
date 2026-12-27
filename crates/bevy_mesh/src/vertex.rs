@@ -82,7 +82,7 @@ impl MeshVertexAttribute {
     /// buffer 0.
     ///
     /// The buffer index is a grouping key — the actual GPU vertex buffer slots
-    /// are assigned in sorted order of the unique buffer indices. 
+    /// are assigned in sorted order of the unique buffer indices.
     pub const fn in_buffer(self, buffer: u8) -> BufferedVertexAttribute {
         BufferedVertexAttribute {
             attribute: self,

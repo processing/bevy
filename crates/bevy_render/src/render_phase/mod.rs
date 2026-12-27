@@ -2630,7 +2630,8 @@ mod tests {
                 ),
                 |ops| {
                     // Create the data structure to test.
-                    let mut batch_set = RenderMultidrawableBatchSet::<MockBinnedPhaseItem>::new(None);
+                    let mut batch_set =
+                        RenderMultidrawableBatchSet::<MockBinnedPhaseItem>::new(None);
 
                     // Create the control data structure.
                     let mut expected = ExpectedMultidrawableBatchSet {
