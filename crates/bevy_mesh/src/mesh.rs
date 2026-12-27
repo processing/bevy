@@ -1022,7 +1022,7 @@ impl Mesh {
 
         // Build a VertexBinding for each group.
         let mut bindings = Vec::with_capacity(buffer_groups.len());
-        for (_buffer, group) in &buffer_groups {
+        for group in buffer_groups.values() {
             let mut attribute_ids = Vec::with_capacity(group.len());
             let mut vertex_attributes = Vec::with_capacity(group.len());
             let mut accumulated_offset = 0u64;

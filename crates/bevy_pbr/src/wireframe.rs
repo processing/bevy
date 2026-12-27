@@ -1783,7 +1783,11 @@ fn queue_wireframes(
                     // from storage), so set index_slab to None to make the
                     // preprocessor emit IndirectParametersNonIndexed instead of
                     // IndirectParametersIndexed.
-                    index_slab_id: if is_wide { None } else { mesh_slabs.index_slab_id },
+                    index_slab_id: if is_wide {
+                        None
+                    } else {
+                        mesh_slabs.index_slab_id
+                    },
                 },
                 mesh_asset_id: if is_wide {
                     Some(mesh_asset_id.untyped())

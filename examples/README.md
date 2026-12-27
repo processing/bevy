@@ -528,6 +528,7 @@ Example | Description
 
 Example | Description
 --- | ---
+[Compute Vertex Displacement](../examples/shader_advanced/compute_vertex_displacement.rs) | A compute shader displaces vertex positions on a mesh with per-attribute vertex buffer bindings
 [Deferred Gbuffer Raymarching](../examples/shader_advanced/deferred_raymarch.rs) | Writes a raymarched SDF into the deferred gbuffer so it is lit by the standard PBR deferred lighting pass
 [Fullscreen Material](../examples/shader_advanced/fullscreen_material.rs) | Demonstrates how to write a fullscreen material
 [Manual Material Implementation](../examples/shader_advanced/manual_material.rs) | Demonstrates how to implement a material manually using the mid-level render APIs

@@ -399,11 +399,9 @@ impl GetBatchData for StencilPipeline {
             return None;
         };
         let mesh_instance = mesh_instances.get(&main_entity)?;
-        let first_vertex_index =
-            match mesh_allocator.mesh_base_vertex(&mesh_instance.mesh_asset_id()) {
-                Some(base_vertex) => base_vertex,
-                None => 0,
-            };
+        let first_vertex_index = mesh_allocator
+            .mesh_base_vertex(&mesh_instance.mesh_asset_id())
+            .unwrap_or_default();
         let metadata_index = mesh_allocator
             .mesh_metadata_slice(&mesh_instance.mesh_asset_id())
             .map(|mesh_metadata_slice| mesh_metadata_slice.range.start);
@@ -460,11 +458,9 @@ impl GetFullBatchData for StencilPipeline {
             return None;
         };
         let mesh_instance = mesh_instances.get(&main_entity)?;
-        let first_vertex_index =
-            match mesh_allocator.mesh_base_vertex(&mesh_instance.mesh_asset_id()) {
-                Some(base_vertex) => base_vertex,
-                None => 0,
-            };
+        let first_vertex_index = mesh_allocator
+            .mesh_base_vertex(&mesh_instance.mesh_asset_id())
+            .unwrap_or_default();
         let metadata_index = mesh_allocator
             .mesh_metadata_slice(&mesh_instance.mesh_asset_id())
             .map(|mesh_metadata_slice| mesh_metadata_slice.range.start);

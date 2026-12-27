@@ -1111,8 +1111,7 @@ impl<P: PhaseItem> RenderCommand<P> for DrawMesh2d {
             return RenderCommandResult::Skip;
         };
         for binding_index in 0..binding_count {
-            let Some(slice) =
-                mesh_allocator.mesh_vertex_slice(mesh_asset_id, binding_index as u8)
+            let Some(slice) = mesh_allocator.mesh_vertex_slice(mesh_asset_id, binding_index as u8)
             else {
                 return RenderCommandResult::Skip;
             };
@@ -1139,7 +1138,10 @@ impl<P: PhaseItem> RenderCommand<P> for DrawMesh2d {
                 );
             }
             RenderMeshBufferInfo::NonIndexed => {
-                pass.draw(base_vertex..(base_vertex + gpu_mesh.vertex_count), batch_range.clone());
+                pass.draw(
+                    base_vertex..(base_vertex + gpu_mesh.vertex_count),
+                    batch_range.clone(),
+                );
             }
         }
         RenderCommandResult::Success

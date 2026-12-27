@@ -390,8 +390,10 @@ impl Plugin for PbrPlugin {
                     prepare_lights
                         .in_set(RenderSystems::CreateViews)
                         .after(sort_cameras),
+                    // only one of the two runs, by whether GPU clustering is on
                     prepare_clusters_for_cpu_clustering
                         .in_set(RenderSystems::PrepareResources)
+                        .ambiguous_with(gpu::prepare_clusters_for_gpu_clustering)
                         .run_if(
                             |global_cluster_settings: Res<GlobalClusterSettings>| -> bool {
                                 global_cluster_settings.gpu_clustering.is_none()
