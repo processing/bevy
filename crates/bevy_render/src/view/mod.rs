@@ -172,9 +172,6 @@ pub enum MainTextureFormatError {
         /// The usages the device doesn't allow.
         missing: TextureUsages,
     },
-    /// The format can't hold a color image.
-    #[error("the format {0:?} has fewer than three color channels")]
-    MissingColorChannels(TextureFormat),
     /// The device can't blend into the format.
     #[error("the device can't blend into the format {0:?}")]
     NotBlendable(TextureFormat),
@@ -200,9 +197,6 @@ pub fn validate_main_texture_format(
 ) -> Result<(), MainTextureFormatError> {
     if texture_format_to_code(format).is_none() {
         return Err(MainTextureFormatError::Unsupported(format));
-    }
-    if format.components() < 3 {
-        return Err(MainTextureFormatError::MissingColorChannels(format));
     }
     let missing = CameraMainTextureUsages::default().0 - features.allowed_usages;
     if !missing.is_empty() {
@@ -1818,7 +1812,7 @@ mod tests {
         for format in [TextureFormat::R16Float, TextureFormat::Rg32Float] {
             assert_eq!(
                 validate_main_texture_format(format, 1, features(BLEND_AND_FILTER)),
-                Err(MainTextureFormatError::MissingColorChannels(format))
+                Ok(())
             );
         }
         assert_eq!(
