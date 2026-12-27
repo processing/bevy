@@ -33,11 +33,6 @@ use crate::{
     GpuResourceAppExt, Render, RenderApp, RenderSystems,
 };
 
-/// Maximum number of vertex buffer bindings a mesh can use.
-///
-/// This limits the range of binding indices we try to free when deallocating a
-/// mesh. The WebGPU spec guarantees at least 8 vertex buffers.
-
 /// A plugin that manages GPU memory for mesh data.
 pub struct MeshAllocatorPlugin;
 
@@ -506,7 +501,9 @@ impl MeshAllocator {
             // Allocate vertex data for each binding. Multi-binding meshes use
             // dedicated (large) allocations to guarantee base_vertex = 0 across
             // all bindings.
-            for binding_index in 0..binding_count {
+            for (binding_index, &vertex_buffer_size) in
+                vertex_buffer_sizes.iter().enumerate().take(binding_count)
+            {
                 let vertex_element_layout =
                     ElementLayout::vertex_for_binding(&mesh_vertex_buffer_layout, binding_index);
                 let key = MeshAllocationKey::new(
@@ -515,7 +512,7 @@ impl MeshAllocator {
                         binding_index: binding_index as u8,
                     },
                 );
-                let buffer_size = vertex_buffer_sizes[binding_index] as u64;
+                let buffer_size = vertex_buffer_size as u64;
 
                 if binding_count == 1 && self.general_vertex_slabs_supported {
                     allocation_stage.allocate(

@@ -245,9 +245,8 @@ fn setup(
         Mode::Sprite => {}
         Mode::Mesh2d => {
             let alpha_mode = match args.alpha_mode {
-                AlphaMode::Opaque => AlphaMode2d::Opaque,
+                AlphaMode::Opaque | AlphaMode::AlphaMask => AlphaMode2d::Opaque,
                 AlphaMode::Blend => AlphaMode2d::Blend,
-                AlphaMode::AlphaMask => AlphaMode2d::Opaque,
             };
             let alpha_cutoff = matches!(args.alpha_mode, AlphaMode::AlphaMask).then_some(0.5);
             materials_2d = init_materials(
@@ -265,9 +264,8 @@ fn setup(
         }
         Mode::Mesh3d => {
             let alpha_mode = match args.alpha_mode {
-                AlphaMode::Opaque => AlphaMode3d::Opaque,
+                AlphaMode::Opaque | AlphaMode::AlphaMask => AlphaMode3d::Opaque,
                 AlphaMode::Blend => AlphaMode3d::Blend,
-                AlphaMode::AlphaMask => AlphaMode3d::Opaque,
             };
             let alpha_cutoff = matches!(args.alpha_mode, AlphaMode::AlphaMask).then_some(0.5);
             // Unlit, so that the shading work stays close to `ColorMaterial`.
@@ -479,9 +477,8 @@ fn spawn_birds(
     match args.mode {
         Mode::Sprite => {
             let alpha_mode = match args.alpha_mode {
-                AlphaMode::Opaque => SpriteAlphaMode::Opaque,
+                AlphaMode::Opaque | AlphaMode::AlphaMask => SpriteAlphaMode::Opaque,
                 AlphaMode::Blend => SpriteAlphaMode::Blend,
-                AlphaMode::AlphaMask => SpriteAlphaMode::Opaque,
             };
             let alpha_cutoff = matches!(args.alpha_mode, AlphaMode::AlphaMask).then_some(0.5);
 

@@ -519,9 +519,8 @@ fn init_materials(
     capacity = capacity.max(1);
 
     let alpha_mode = match args.alpha_mode {
-        AlphaMode::Opaque => bevy::prelude::AlphaMode::Opaque,
+        AlphaMode::Opaque | AlphaMode::AlphaMask => bevy::prelude::AlphaMode::Opaque,
         AlphaMode::Blend => bevy::prelude::AlphaMode::Blend,
-        AlphaMode::AlphaMask => bevy::prelude::AlphaMode::Opaque,
     };
     let alpha_cutoff = matches!(args.alpha_mode, AlphaMode::AlphaMask).then_some(0.5);
 
